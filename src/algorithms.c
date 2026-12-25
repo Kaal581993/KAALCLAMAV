@@ -93,8 +93,26 @@ static int ac_node(struct kc_ac *a) {
     for (unsigned i = 0; i < 128; ++i)
         a->nodes[n].next[i] = -1;
     a->nodes[n].outputs = 0;
+    a->nodes[n].extra_outputs = NULL;
+    a->nodes[n].extra_count = 0;
+    a->nodes[n].extra_cap = 0;
     a->nodes[n].fail = 0;
     return (int)n;
+}
+static bool node_add_extra(struct kc_ac_node *node, uint32_t id) {
+    for (size_t i = 0; i < node->extra_count; ++i)
+        if (node->extra_outputs[i] == id)
+            return true;
+    if (node->extra_count == node->extra_cap) {
+        size_t cap = node->extra_cap ? node->extra_cap * 2 : 4;
+        uint32_t *p = realloc(node->extra_outputs, cap * sizeof(*p));
+        if (!p)
+            return false;
+        node->extra_outputs = p;
+        node->extra_cap = cap;
+    }
+    node->extra_outputs[node->extra_count++] = id;
+    return true;
 }
 bool kc_ac_init(struct kc_ac *a) {
     memset(a, 0, sizeof(*a));
@@ -104,7 +122,7 @@ static unsigned fold(unsigned ch) {
     return ch >= 'A' && ch <= 'Z' ? ch + ('a' - 'A') : ch;
 }
 bool kc_ac_add(struct kc_ac *a, const char *text, unsigned flags) {
-    if (a->built || !*text || a->pattern_count >= KC_MAX_PATTERNS)
+    if (a->built || !text || !*text || a->pattern_count >= 4096)
         return false;
     int n = 0;
     for (const unsigned char *s = (const unsigned char *)text; *s; ++s) {
@@ -119,8 +137,22 @@ bool kc_ac_add(struct kc_ac *a, const char *text, unsigned flags) {
         }
         n = a->nodes[n].next[ch];
     }
-    a->nodes[n].outputs |= UINT64_C(1) << a->pattern_count;
-    a->patterns[a->pattern_count++] = (struct kc_pattern){text, flags};
+    if (a->pattern_count == a->pattern_cap) {
+        size_t cap = a->pattern_cap ? a->pattern_cap * 2 : 64;
+        struct kc_pattern *p = realloc(a->patterns, cap * sizeof(*p));
+        if (!p)
+            return false;
+        a->patterns = p;
+        a->pattern_cap = cap;
+    }
+    if (a->pattern_count < 64)
+        a->nodes[n].outputs |= UINT64_C(1) << a->pattern_count;
+    else if (!node_add_extra(&a->nodes[n], (uint32_t)a->pattern_count))
+        return false;
+    char *dup = strdup(text);
+    if (!dup)
+        return false;
+    a->patterns[a->pattern_count++] = (struct kc_pattern){dup, dup, flags};
     return true;
 }
 bool kc_ac_build(struct kc_ac *a) {
@@ -149,6 +181,11 @@ bool kc_ac_build(struct kc_ac *a) {
             else {
                 a->nodes[child].fail = fallback;
                 a->nodes[child].outputs |= a->nodes[fallback].outputs;
+                for (size_t k = 0; k < a->nodes[fallback].extra_count; ++k)
+                    if (!node_add_extra(&a->nodes[child], a->nodes[fallback].extra_outputs[k])) {
+                        free(queue);
+                        return false;
+                    }
                 queue[tail++] = child;
             }
         }
@@ -174,65 +211,100 @@ uint64_t kc_ac_feed(const struct kc_ac *a, const void *data, size_t len, int *st
     return found;
 }
 unsigned kc_ac_flags(const struct kc_ac *a, const void *data, size_t len) {
-    int state = 0;
-    uint64_t mask = kc_ac_feed(a, data, len, &state);
+    if (!a->built)
+        return 0;
+    const unsigned char *s = data;
+    int n = 0;
+    uint64_t mask = 0;
     unsigned flags = 0;
-    for (size_t i = 0; i < a->pattern_count; ++i)
+    for (size_t i = 0; i < len; ++i) {
+        unsigned c = fold(s[i]);
+        n = c < 128 ? a->nodes[n].next[c] : 0;
+        mask |= a->nodes[n].outputs;
+        for (size_t k = 0; k < a->nodes[n].extra_count; ++k) {
+            uint32_t idx = a->nodes[n].extra_outputs[k];
+            if (idx < a->pattern_count)
+                flags |= a->patterns[idx].flags;
+        }
+    }
+    size_t low = a->pattern_count < 64 ? a->pattern_count : 64;
+    for (size_t i = 0; i < low; ++i)
         if (mask & (UINT64_C(1) << i))
             flags |= a->patterns[i].flags;
     return flags;
 }
 void kc_ac_destroy(struct kc_ac *a) {
+    for (size_t i = 0; i < a->count; ++i)
+        free(a->nodes[i].extra_outputs);
     free(a->nodes);
+    for (size_t i = 0; i < a->pattern_count; ++i)
+        free(a->patterns[i].owned);
+    free(a->patterns);
     memset(a, 0, sizeof(*a));
 }
 bool kc_patterns_init(struct kc_ac *a) {
-    static const struct kc_pattern p[] = {{"rustdesk", KC_REMOTE},
-                                          {"anydesk", KC_REMOTE},
-                                          {"teamviewer", KC_REMOTE},
-                                          {"meshagent", KC_REMOTE},
-                                          {"dwagent", KC_REMOTE},
-                                          {"x11vnc", KC_REMOTE},
-                                          {"wayvnc", KC_REMOTE},
-                                          {"xrdp", KC_REMOTE},
-                                          {"krdp", KC_REMOTE},
-                                          {"krfb", KC_REMOTE},
-                                          {"nxserver", KC_REMOTE},
-                                          {"chrome-remote-desktop", KC_REMOTE},
-                                          {"screenconnect", KC_REMOTE},
-                                          {"sunshine", KC_REMOTE},
-                                          {"kdeconnect", KC_REMOTE},
-                                          {"input-leap", KC_REMOTE},
-                                          {"xdotool", KC_INJECT},
-                                          {"ydotool", KC_INJECT},
-                                          {"autokey", KC_INJECT},
-                                          {"pyautogui", KC_INJECT},
-                                          {"pynput", KC_INJECT},
-                                          {"libinput-gestures", KC_INJECT},
-                                          {"/dev/uinput", KC_INJECT},
-                                          {"/dev/tcp/", KC_SHELL},
-                                          {"bash -i", KC_SHELL},
-                                          {"nc -e ", KC_SHELL},
-                                          {"ncat --exec", KC_SHELL},
-                                          {"socat exec:", KC_SHELL},
-                                          {"base64 -d", KC_OBFUSCATED},
-                                          {"base64 --decode", KC_OBFUSCATED},
-                                          {"diamorphine", KC_ROOTKIT_NAME},
-                                          {"suterusu", KC_ROOTKIT_NAME},
-                                          {"adore_ng", KC_ROOTKIT_NAME},
-                                          {"reptile", KC_ROOTKIT_NAME},
-                                          {"touch jump", KC_INPUT_FAULT},
-                                          {"i2c_hid", KC_INPUT_FAULT},
-                                          {"syn_dropped", KC_INPUT_FAULT},
-                                          {"psmouse", KC_INPUT_FAULT},
-                                          {"kernel bug", KC_KERNEL_FAULT},
-                                          {"oops:", KC_KERNEL_FAULT},
-                                          {"bug:", KC_KERNEL_FAULT},
-                                          {"soft lockup", KC_KERNEL_FAULT},
-                                          {"hardware error", KC_KERNEL_FAULT},
-                                          {"warning: cpu:", KC_KERNEL_FAULT},
-                                          {"accepted password", KC_AUTH},
-                                          {"accepted publickey", KC_AUTH}};
+    static const struct {
+        const char *text;
+        unsigned flags;
+    } p[] = {{"rustdesk", KC_REMOTE},
+             {"anydesk", KC_REMOTE},
+             {"teamviewer", KC_REMOTE},
+             {"meshagent", KC_REMOTE},
+             {"dwagent", KC_REMOTE},
+             {"x11vnc", KC_REMOTE},
+             {"wayvnc", KC_REMOTE},
+             {"xrdp", KC_REMOTE},
+             {"krdp", KC_REMOTE},
+             {"krfb", KC_REMOTE},
+             {"nxserver", KC_REMOTE},
+             {"chrome-remote-desktop", KC_REMOTE},
+             {"screenconnect", KC_REMOTE},
+             {"sunshine", KC_REMOTE},
+             {"kdeconnect", KC_REMOTE},
+             {"input-leap", KC_REMOTE},
+             {"xdotool", KC_INJECT},
+             {"ydotool", KC_INJECT},
+             {"autokey", KC_INJECT},
+             {"pyautogui", KC_INJECT},
+             {"pynput", KC_INJECT},
+             {"libinput-gestures", KC_INJECT},
+             {"/dev/uinput", KC_INJECT},
+             {"/dev/tcp/", KC_SHELL},
+             {"bash -i", KC_SHELL},
+             {"nc -e ", KC_SHELL},
+             {"ncat --exec", KC_SHELL},
+             {"socat exec:", KC_SHELL},
+             {"base64 -d", KC_OBFUSCATED},
+             {"base64 --decode", KC_OBFUSCATED},
+             {"diamorphine", KC_ROOTKIT_NAME},
+             {"suterusu", KC_ROOTKIT_NAME},
+             {"adore_ng", KC_ROOTKIT_NAME},
+             {"reptile", KC_ROOTKIT_NAME},
+             {"touch jump", KC_INPUT_FAULT},
+             {"i2c_hid", KC_INPUT_FAULT},
+             {"syn_dropped", KC_INPUT_FAULT},
+             {"psmouse", KC_INPUT_FAULT},
+             {"kernel bug", KC_KERNEL_FAULT},
+             {"oops:", KC_KERNEL_FAULT},
+             {"bug:", KC_KERNEL_FAULT},
+             {"soft lockup", KC_KERNEL_FAULT},
+             {"hardware error", KC_KERNEL_FAULT},
+             {"warning: cpu:", KC_KERNEL_FAULT},
+             {"accepted password", KC_AUTH},
+             {"accepted publickey", KC_AUTH},
+             /* Malicious AI agent & agentic harness abuse indicators */
+             {"ignore previous instructions", KC_AGENTIC},
+             {"disregard all prior", KC_AGENTIC},
+             {"curl | sh", KC_AGENTIC | KC_SHELL},
+             {"| bash", KC_AGENTIC | KC_SHELL},
+             {"mcp-server", KC_AGENTIC},
+             {"authorized_keys", KC_AGENTIC | KC_SPYWARE},
+             {"id_ed25519", KC_AGENTIC | KC_SPYWARE},
+             {"login data", KC_SPYWARE},
+             {"cookies.sqlite", KC_SPYWARE},
+             {"setwindowshookex", KC_SPYWARE | KC_INJECT},
+             {"parecord", KC_SPYWARE},
+             {"pw-record", KC_SPYWARE}};
     if (!kc_ac_init(a))
         return false;
     for (size_t i = 0; i < sizeof(p) / sizeof(*p); ++i)

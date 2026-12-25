@@ -1,0 +1,10 @@
+[Unit]
+Description=KAALCLAMAV Signed Threat Feed & Signature Updater Timer
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=4h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

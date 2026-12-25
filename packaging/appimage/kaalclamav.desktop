@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=KAALCLAMAV Security Suite
+Comment=Lightweight C17 antivirus, kernel monitor, and AI agentic threat shield
+Exec=kaalclamav-ui
+Icon=kaalclamav
+Categories=System;Security;Utility;
+Terminal=false

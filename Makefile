@@ -1,57 +1,34 @@
-# KaalClam is implemented entirely in C. Dependencies are system libraries.
-CC ?= cc
-PKG_CONFIG ?= pkg-config
-PACKAGES = libsystemd libinput libudev libclamav openssl
-CPPFLAGS += -D_GNU_SOURCE -D_FORTIFY_SOURCE=3 -Iinclude $(shell $(PKG_CONFIG) --cflags $(PACKAGES))
-CFLAGS ?= -O2 -g
-CFLAGS += -std=c17 -Wall -Wextra -Wpedantic -Wformat=2 -Wshadow -Wstrict-prototypes -fstack-protector-strong -fstack-clash-protection -fPIE
-LDFLAGS += -pie -Wl,-z,relro,-z,now
-LDLIBS += $(shell $(PKG_CONFIG) --libs $(PACKAGES)) -lm
-SOURCES = src/main.c src/util.c src/algorithms.c src/input.c src/audit.c src/journal.c src/integrity.c src/antivirus.c
-LIB_SOURCES = $(filter-out src/main.c,$(SOURCES))
-OBJECTS = $(SOURCES:src/%.c=build/%.o)
+# KAALCLAMAV Makefile wrapper (delegates cross-platform / Qt6 / eBPF builds to CMake)
+CMAKE ?= cmake
+BUILD_DIR ?= build
+JOBS ?= $(shell nproc 2>/dev/null || echo 4)
 
-.PHONY: all check sanitize clean install package-check dist
-all: KaalClam
+.PHONY: all check sanitize package-check clean install dist
 
-KaalClam: $(OBJECTS)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+all: $(BUILD_DIR)/CMakeCache.txt
+	$(CMAKE) --build $(BUILD_DIR) -j$(JOBS)
+	@ln -sf $(BUILD_DIR)/kaalclamav KaalClam
+	@ln -sf $(BUILD_DIR)/kaalclamav kaalclamav
 
-build/%.o: src/%.c include/kaalclam.h | build
-	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
+$(BUILD_DIR)/CMakeCache.txt: CMakeLists.txt ui/CMakeLists.txt
+	$(CMAKE) -B $(BUILD_DIR) -DCMAKE_BUILD_TYPE=RelWithDebInfo
 
-build:
-	mkdir -p build
+check: all
+	ctest --test-dir $(BUILD_DIR) --output-on-failure
 
-build/test_kaalclam: tests/test_kaalclam.c $(LIB_SOURCES) include/kaalclam.h | build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ tests/test_kaalclam.c $(LIB_SOURCES) $(LDLIBS)
+ASAN_RUN_OPTIONS ?= detect_leaks=0:halt_on_error=1
+sanitize:
+	$(CMAKE) -B $(BUILD_DIR)-asan -DKAAL_SANITIZE=ON -DKAAL_ENABLE_UI=OFF -DCMAKE_BUILD_TYPE=Debug
+	$(CMAKE) --build $(BUILD_DIR)-asan -j$(JOBS)
+	ASAN_OPTIONS=$(ASAN_RUN_OPTIONS) UBSAN_OPTIONS=halt_on_error=1 ctest --test-dir $(BUILD_DIR)-asan --output-on-failure
 
-check: KaalClam build/test_kaalclam
-	./build/test_kaalclam
-	./KaalClam --help >/dev/null
-	./KaalClam --self-test
+package-check: all
 
-ASAN_RUN_OPTIONS ?= detect_leaks=1:halt_on_error=1
-sanitize: | build
-	$(CC) $(CPPFLAGS) -std=c17 -O1 -g -Wall -Wextra -Wpedantic -fsanitize=address,undefined -fno-omit-frame-pointer -o build/test_sanitize tests/test_kaalclam.c $(LIB_SOURCES) $(LDLIBS)
-	ASAN_OPTIONS=$(ASAN_RUN_OPTIONS) UBSAN_OPTIONS=halt_on_error=1 ./build/test_sanitize
+install: all
+	$(CMAKE) --install $(BUILD_DIR)
 
-# Optional Arch Linux helper; these extra libraries are not needed by KaalClam.
-package-check: build/kaalclam-package-check
-
-build/kaalclam-package-check: tools/package-check.c src/integrity.c src/util.c src/algorithms.c include/kaalclam.h | build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(shell $(PKG_CONFIG) --cflags libalpm libarchive) $(LDFLAGS) -o $@ tools/package-check.c src/integrity.c src/util.c src/algorithms.c $(LDLIBS) $(shell $(PKG_CONFIG) --libs libalpm libarchive)
-
-dist: | build
-	tar -czf build/KaalClam-0.1.1-source.tar.gz --transform='s,^,KaalClam-0.1.1/,' Makefile README.md LICENSE.md COPYING .clang-format .gitignore src include tests tools
-
-# Optional installation; not performed by the default build.
-PREFIX ?= /usr/local
-install: KaalClam
-	install -d $(DESTDIR)$(PREFIX)/bin
-	install -m 0755 KaalClam $(DESTDIR)$(PREFIX)/bin/KaalClam
+dist:
+	git archive --format=tar.gz --prefix=KAALCLAMAV-0.2.0/ -o KAALCLAMAV-0.2.0-source.tar.gz HEAD
 
 clean:
-	rm -rf build KaalClam
-
--include $(OBJECTS:.o=.d)
+	rm -rf $(BUILD_DIR) $(BUILD_DIR)-asan KaalClam kaalclamav

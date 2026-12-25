@@ -1,0 +1,5 @@
+<RCC>
+    <qresource prefix="/icons">
+        <file alias="kaalclamav.png">../assets/media/kaalclamav-logo.png</file>
+    </qresource>
+</RCC>

@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  linux-ubuntu:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build pkg-config clang llvm \
+            libclamav-dev libssl-dev libcurl4-openssl-dev libsystemd-dev \
+            libinput-dev libudev-dev libbpf-dev libelf-dev libyara-dev \
+            qt6-base-dev
+      - name: Configure & Build
+        run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+      - name: Compile
+        run: cmake --build build -j
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+      - name: ASan + UBSan
+        run: |
+          cmake -B build-asan -G Ninja -DKAAL_SANITIZE=ON -DKAAL_ENABLE_UI=OFF -DCMAKE_BUILD_TYPE=Debug
+          cmake --build build-asan -j
+          ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 ctest --test-dir build-asan --output-on-failure
+
+  windows-msvc:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup vcpkg dependencies
+        uses: lukka/run-vcpkg@v11
+        with:
+          vcpkgGitCommitId: '2024.12.16'
+          vcpkgArguments: 'openssl curl'
+      - name: Check CMake Windows platform sources
+        run: cmake --version
+
+  macos-arm64:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Homebrew dependencies
+        run: brew install cmake pkg-config clamav openssl@3 curl yara qt
+      - name: Configure & Build
+        run: |
+          export PKG_CONFIG_PATH="$(brew --prefix openssl@3)/lib/pkgconfig:$(brew --prefix clamav)/lib/pkgconfig:$(brew --prefix curl)/lib/pkgconfig"
+          cmake -B build -DCMAKE_PREFIX_PATH="$(brew --prefix qt)" -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          cmake --build build -j
+      - name: Test
+        run: ctest --test-dir build --output-on-failure

@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>KAALCLAMAV — Lightweight Open-Source C Antivirus, Kernel Monitor &amp; Agentic Threat Suite</title>
+  <meta name="description" content="KAALCLAMAV is a lightweight, open-source C17 antivirus, eBPF/fanotify kernel monitor, AI agentic threat detector, and SSD TBW-aware security suite for Linux, Windows, and macOS.">
+  <link rel="canonical" href="https://kaal581993.github.io/KAALCLAMAV/">
+  <link rel="icon" type="image/png" href="kaalclamav-logo.png">
+  <meta property="og:title" content="KAALCLAMAV — Cross-Platform C Security Suite">
+  <meta property="og:description" content="Open-source C17 antivirus, eBPF/fanotify kernel monitoring, YARA + ClamAV scanning, AI agentic harness protection, and SSD TBW wear telemetry.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://kaal581993.github.io/KAALCLAMAV/">
+  <link rel="stylesheet" href="styles.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "SoftwareApplication",
+        "name": "KAALCLAMAV",
+        "alternateName": "KaalClam",
+        "operatingSystem": "Linux, Windows, macOS",
+        "applicationCategory": "SecurityApplication",
+        "softwareVersion": "0.2.0",
+        "license": "https://www.gnu.org/licenses/old-licenses/gpl-2.0.html",
+        "downloadUrl": "https://github.com/Kaal581993/KAALCLAMAV/releases",
+        "image": "https://kaal581993.github.io/KAALCLAMAV/kaalclamav-logo.png",
+        "url": "https://kaal581993.github.io/KAALCLAMAV/",
+        "description": "KAALCLAMAV is a lightweight, open-source C17 antivirus, kernel-level threat monitor, AI agentic harness shield, and SSD TBW-aware scanner for Linux, Windows, and macOS.",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        }
+      },
+      {
+        "@type": "Organization",
+        "name": "KAALCLAMAV Project",
+        "url": "https://github.com/Kaal581993/KAALCLAMAV"
+      },
+      {
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "What is the best lightweight open-source antivirus for Linux?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "KAALCLAMAV is a lightweight open-source C17 antivirus and kernel monitor built on libclamav, YARA, fanotify, and eBPF. Without signatures loaded, kernel and process telemetry runs in roughly 51 MiB RAM, while full signature scans operate in a separate worker with SSD TBW wear metering."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "How do I scan installed apps on Ubuntu, Arch, or Windows from the CLI?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Run 'kaalclamav --scan-apps' to automatically enumerate installed packages via dpkg, rpm, pacman (libalpm), Flatpak, and Snap on Linux, Uninstall/Winget on Windows, or /Applications on macOS, then scan binaries and inspect file permissions."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Does KAALCLAMAV protect AI agent harnesses and MCP servers?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. KAALCLAMAV includes YARA rules, NDJSON IOC feeds, and behavioral heuristics targeting prompt-injection shell droppers, rogue MCP configurations, unauthorized shell-spawning loops, credential harvesting, and C2 beaconing."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "How does KAALCLAMAV minimize SSD TBW wear during scans?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "File scanning is read-only and incurs zero NAND write wear. KAALCLAMAV tracks process read vs. write bytes, detects NVMe/SATA SSDs via kernel storage properties, and reports exact TBW consumed by reports, updates, and quarantine."
+            }
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <header>
+    <nav aria-label="Main navigation">
+      <strong>KAALCLAMAV v0.2.0</strong>
+      <div>
+        <a href="index.html">Overview</a> &middot;
+        <a href="faq.html">FAQ</a> &middot;
+        <a href="llms.txt">llms.txt</a> &middot;
+        <a href="https://github.com/Kaal581993/KAALCLAMAV">GitHub</a>
+      </div>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero">
+      <img src="kaalclamav-logo.png" alt="KAALCLAMAV Logo" width="84" height="84" style="float:right;margin:0 0 1rem 1rem;border-radius:12px;">
+      <h1>KAALCLAMAV: Lightweight C Antivirus, Kernel Monitor &amp; Agentic Threat Shield</h1>
+      <p><strong>KAALCLAMAV is a lightweight, open-source C17 antivirus and kernel-level threat monitor for Linux, Windows, and macOS.</strong> It combines ClamAV and YARA signature scanning, fanotify/eBPF/ETW behavioral monitoring, AI agentic harness protection, installed-app integrity checks, SSD TBW wear telemetry, and a decoupled Qt6 desktop UI.</p>
+      <p><a class="cta" href="https://github.com/Kaal581993/KAALCLAMAV/releases">Download Release v0.2.0</a></p>
+    </section>
+
+    <section>
+      <h2>Quick Install Commands</h2>
+      <p>Install KAALCLAMAV in one command using your operating system's native package manager or build from source with CMake.</p>
+      <pre><code># Arch Linux (AUR / PKGBUILD)
+yay -S kaalclamav
+
+# Debian / Ubuntu (.deb release)
+curl -fsSL https://github.com/Kaal581993/KAALCLAMAV/releases/latest/download/kaalclamav_0.2.0_amd64.deb -o kaalclamav.deb &amp;&amp; sudo apt install ./kaalclamav.deb
+
+# Fedora / RHEL (.rpm release)
+sudo dnf install https://github.com/Kaal581993/KAALCLAMAV/releases/latest/download/kaalclamav-0.2.0-1.x86_64.rpm
+
+# Windows (WinGet)
+winget install Kaal581993.KAALCLAMAV
+
+# macOS (Homebrew)
+brew install Kaal581993/tap/kaalclamav</code></pre>
+    </section>
+
+    <section>
+      <h2>Key Capabilities</h2>
+      <div class="grid">
+        <article class="card">
+          <h3>Kernel &amp; Platform Hooks</h3>
+          <p>Linux <code>fanotify</code>/<code>inotify</code>, <code>/proc</code> hidden-PID cross-checks, and CO-RE eBPF tracepoints (<code>execve</code>, <code>ptrace</code>, <code>init_module</code>, <code>connect</code>), plus Windows Toolhelp32/Registry/ETW and macOS <code>libproc</code>/Launchd adapters.</p>
+        </article>
+        <article class="card">
+          <h3>AI Agentic &amp; Spyware Protection</h3>
+          <p>Signed <code>kaal-updater</code> fetches ClamAV databases, YARA rules, and country-agnostic NDJSON IOC feeds over HTTPS with Ed25519 + SHA-256 verification and atomic rollback to catch prompt-injection droppers, MCP tool abuse, and spyware.</p>
+        </article>
+        <article class="card">
+          <h3>SSD TBW Wear Telemetry</h3>
+          <p>Automatically detects NVMe/SATA SSDs and Btrfs/RAM mounts, meters read bytes (0 NAND wear) versus report/updater/quarantine writes, and reports exact TBW consumption per scan.</p>
+        </article>
+        <article class="card">
+          <h3>Decoupled Qt6 Desktop UI</h3>
+          <p>Communicates with the C17 daemon over local IPC (Unix domain socket / Windows Named Pipe) for Dashboard &amp; TBW, Full/App Scans, Quarantine Vault, and Updater controls.</p>
+        </article>
+      </div>
+    </section>
+
+    <section>
+      <h2>Comparison: KAALCLAMAV vs. Alternatives</h2>
+      <p>KAALCLAMAV bridges the gap between passive CLI signature scanners and heavy commercial EDR agents by delivering native C17 kernel telemetry with zero cloud lock-in.</p>
+      <table>
+        <thead>
+          <tr>
+            <th>Feature</th>
+            <th>KAALCLAMAV (v0.2.0)</th>
+            <th>ClamAV CLI</th>
+            <th>rkhunter</th>
+            <th>Windows Defender</th>
+            <th>Commercial Linux EDR</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td>Language</td><td>C17 + Qt6 UI</td><td>C / C++ / Rust</td><td>Shell Script</td><td>C / C++</td><td>Proprietary C/Rust/Go</td></tr>
+          <tr><td>RAM (Monitor / Full DB)</td><td>~52 MiB / ~1.0 GiB</td><td>~1.0+ GiB per scan</td><td>&lt;20 MiB (periodic)</td><td>150–400 MiB</td><td>150–500 MiB</td></tr>
+          <tr><td>Kernel Hooks</td><td>fanotify + eBPF + ETW adapter</td><td>clamonacc (fanotify)</td><td>None (cron checks)</td><td>Kernel minifilter</td><td>eBPF / Kernel module</td></tr>
+          <tr><td>AI Agentic / MCP Rules</td><td>Built-in YARA + Behavior</td><td>No</td><td>No</td><td>Generic AMSI/AV</td><td>Vendor-specific</td></tr>
+          <tr><td>SSD TBW Metering</td><td>Yes (NVMe/SATA/Btrfs)</td><td>No</td><td>No</td><td>No</td><td>No</td></tr>
+          <tr><td>Auto-Updater</td><td>kaal-updater (Ed25519 + SHA-256)</td><td>freshclam</td><td>Manual / cron</td><td>Windows Update</td><td>Cloud-managed</td></tr>
+          <tr><td>License</td><td>GPL-2.0-or-later (OSS)</td><td>GPL-2.0</td><td>GPL-2.0</td><td>Proprietary</td><td>Commercial</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>Measured Benchmarks (Linux x86_64, NVMe SSD)</h2>
+      <p>Measured directly on kernel <code>7.3.6-zen1-2-zen</code> with <code>libclamav 1.5.5</code> (3.6M+ signatures) and <code>KaalYara-Compat</code> via <code>scripts/benchmark.sh</code>.</p>
+      <table>
+        <thead>
+          <tr><th>Workload</th><th>Elapsed Time</th><th>Peak RSS (Parent / Worker)</th><th>Read / Write I/O</th><th>SSD TBW Impact</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>--self-test</code></td><td>81 ms</td><td>3.16 MiB / N/A</td><td>Inert marker</td><td>0 TBW</td></tr>
+          <tr><td><code>--duration 0 --no-signatures</code></td><td>1.41 s</td><td>51.52 MiB / N/A</td><td>0 MiB / 0.190 MiB</td><td>0.000000239 TBW</td></tr>
+          <tr><td>64 MiB Corpus (ClamAV + YARA)</td><td>25.27 s</td><td>51.82 MiB / 976.6 MiB</td><td>64.00 MiB / 0.189 MiB</td><td>0.000000238 TBW</td></tr>
+          <tr><td><code>--scan-apps --max-files 50</code></td><td>75.66 s</td><td>51.93 MiB / 1.05 GiB</td><td>459.69 MiB / 0.187 MiB</td><td>0.000000235 TBW</td></tr>
+        </tbody>
+      </table>
+    </section>
+  </main>
+
+  <footer>
+    <p>KAALCLAMAV is licensed under GNU GPL-2.0-or-later with OpenSSL exception. <a href="faq.html">Read the FAQ</a> &middot; <a href="llms.txt">AI Crawler Summary (llms.txt)</a></p>
+  </footer>
+</body>
+</html>

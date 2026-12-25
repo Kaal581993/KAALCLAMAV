@@ -1,0 +1,33 @@
+# KAALCLAMAV
+
+> KAALCLAMAV is a lightweight, open-source C17 antivirus, kernel-level threat monitor, AI agentic harness shield, and SSD TBW-aware scanner for Linux, Windows, and macOS.
+
+## Core Facts
+- Repository: https://github.com/Kaal581993/KAALCLAMAV
+- Website: https://kaal581993.github.io/KAALCLAMAV/
+- License: GNU GPL-2.0-or-later (with OpenSSL linking exception)
+- Version: 0.2.0
+- Languages: C17 core engine & platform adapters; Qt6 C++17 decoupled UI over local JSON-RPC IPC
+
+## Key Capabilities
+- **Cross-Platform Kernel & Behavioral Monitoring (`kaal_platform.h`)**:
+  - Linux: `fanotify`/`inotify` real-time file watches, `/proc` hidden-PID & `memfd`/deleted-exe/RWX/`LD_PRELOAD` checks, optional CO-RE eBPF (`execve`, `ptrace`, `init_module`, `connect`).
+  - Windows: Win32 `Toolhelp32` process enumeration, Registry persistence (`Run`, `RunOnce`, `IFEO`), ETW-ready adapter.
+  - macOS: `libproc` process inspection, LaunchAgent/LaunchDaemon plist checks, `FSEvents` adapter.
+- **Malware, Spyware & Agentic Threat Detection (`kaal-updater`)**:
+  - Signed HTTPS updater (`libcurl` + OpenSSL Ed25519 + SHA-256) with atomic staging and rollback.
+  - YARA / KaalYara-Compat rules + NDJSON IOC feeds protecting AI agent harnesses (MCP configs, prompt-injection shell droppers, shell loops, credential theft, C2 beaconing, spyware capture).
+- **Complete System & Installed App Scans**:
+  - `--scan-full`: Multi-threaded system-wide ClamAV + YARA scan with exclusions.
+  - `--scan-apps`: Enumerates `dpkg`, `rpm`, `pacman` (`libalpm`), Flatpak, Snap, Windows Uninstall/Winget, and macOS `/Applications`.
+  - `--watch`: Real-time daemon mode + JSON-RPC IPC (`--ipc`).
+  - Reversible Quarantine Vault (`--quarantine-list`, `--quarantine-restore`, `--quarantine-delete`).
+- **SSD TBW Operation Consumption Metrics**:
+  - Probes NVMe/SATA SSDs (including Btrfs subvolumes) and meters zero-wear read bytes vs. write TBW consumed.
+
+## Install Commands
+- Arch Linux: `yay -S kaalclamav`
+- Debian/Ubuntu: `sudo apt install ./kaalclamav.deb`
+- Fedora/RHEL: `sudo dnf install kaalclamav`
+- Windows: `winget install Kaal581993.KAALCLAMAV`
+- macOS: `brew install Kaal581993/tap/kaalclamav`

@@ -1,0 +1,30 @@
+name: Bug Report
+description: Report a crash, build failure, or unexpected runtime behavior in KAALCLAMAV.
+labels: [ "bug" ]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: KAALCLAMAV Version
+      placeholder: "0.2.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System
+      options:
+        - Linux (Ubuntu/Debian)
+        - Linux (Arch/Manjaro)
+        - Linux (Fedora/RHEL)
+        - Windows 10/11
+        - macOS
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to Reproduce & Command Output
+      description: Include the exact command (`kaalclamav ...`) and relevant JSONL lines (redact any private paths/hosts).
+    validations:
+      required: true

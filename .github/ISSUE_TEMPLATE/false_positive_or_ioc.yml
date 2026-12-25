@@ -1,0 +1,22 @@
+name: Threat Indicator / False Positive Report
+description: Submit a verified IOC, YARA rule improvement, or false positive report.
+labels: [ "threat-intel" ]
+body:
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Report Type
+      options:
+        - False Positive
+        - New Agentic / MCP Threat Indicator
+        - New Spyware / Exfiltration Indicator
+        - New Malware Signature / YARA Rule
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: SHA-256 / Rule Name / Reproduction Context
+      description: Provide the triggered rule name, SHA-256 hash, and non-sensitive evidence.
+    validations:
+      required: true

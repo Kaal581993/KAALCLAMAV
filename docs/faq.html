@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>KAALCLAMAV FAQ — Linux Antivirus, App Scanning, eBPF &amp; SSD TBW</title>
+  <meta name="description" content="Frequently asked questions about KAALCLAMAV: lightweight Linux antivirus, scanning installed apps, AI agentic threat detection, eBPF privileges, and SSD TBW metrics.">
+  <link rel="canonical" href="https://kaal581993.github.io/KAALCLAMAV/faq.html">
+  <link rel="stylesheet" href="styles.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "What is the best lightweight open-source antivirus for Linux?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "KAALCLAMAV is a lightweight open-source C17 antivirus and kernel monitor built on libclamav, YARA, fanotify, and eBPF. Kernel and process monitoring runs in roughly 51 MiB RAM without signatures, while full signature scanning runs in an isolated low-priority worker."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How to scan installed apps on Ubuntu, Arch, or Windows from CLI?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Run kaalclamav --scan-apps to automatically enumerate installed packages via dpkg, rpm, pacman (libalpm), Flatpak, and Snap on Linux, Uninstall/Winget on Windows, or /Applications on macOS, then scan executables and verify file permissions."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "What Linux privileges does KAALCLAMAV need for eBPF and fanotify?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Real-time fanotify mount watching requires CAP_SYS_ADMIN, and CO-RE eBPF tracepoints require CAP_BPF and CAP_PERFMON (or root). When run unprivileged, KAALCLAMAV automatically falls back to inotify and user-accessible procfs checks and logs coverage gaps transparently."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How does KAALCLAMAV protect against malicious AI agents and MCP abuse?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "KAALCLAMAV includes YARA rules, NDJSON threat feeds, and sliding-window behavioral checks that detect prompt-injection shell droppers, rogue MCP configurations, high-frequency shell-spawning loops, credential harvesting across SSH/browser paths, and C2 beaconing."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Does KAALCLAMAV delete or quarantine files automatically?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "By default, KAALCLAMAV runs in non-destructive report-only mode. Automatic quarantine for confirmed matches is opt-in via --quarantine-on-match or the Qt6 UI settings toggle, and every quarantined item can be restored with SHA-256 verification."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How do SSD TBW consumption metrics work during scans?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Reading files during a scan causes zero NAND flash wear. KAALCLAMAV detects NVMe/SATA SSDs (including Btrfs subvolumes), tracks host read vs. write bytes from /proc/self/io and internal buffers, and reports exact Terabytes Written (TBW) consumed by reports, updates, and quarantine."
+        }
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <header>
+    <nav aria-label="Main navigation">
+      <strong>KAALCLAMAV FAQ</strong>
+      <div>
+        <a href="index.html">Overview</a> &middot;
+        <a href="faq.html">FAQ</a> &middot;
+        <a href="llms.txt">llms.txt</a> &middot;
+        <a href="https://github.com/Kaal581993/KAALCLAMAV">GitHub</a>
+      </div>
+    </nav>
+  </header>
+  <main>
+    <h1>Frequently Asked Questions</h1>
+    <p><strong>KAALCLAMAV answers common deployment, privilege, AI agent protection, and SSD wear questions concisely below.</strong></p>
+
+    <h2>What is the best lightweight open-source antivirus for Linux?</h2>
+    <p>KAALCLAMAV is a lightweight open-source C17 antivirus and kernel monitor built on <code>libclamav</code>, YARA, <code>fanotify</code>, and eBPF. Kernel, socket, and process telemetry consumes about 51.5 MiB RAM without signatures, while full signature scanning executes in an isolated low-priority worker process.</p>
+
+    <h2>How to scan installed apps on Ubuntu, Arch, or Windows from CLI?</h2>
+    <p>Run <code>kaalclamav --scan-apps</code> to automatically enumerate installed packages via <code>dpkg</code>, <code>rpm</code>, <code>pacman</code> (<code>libalpm</code>), Flatpak, and Snap on Linux, Uninstall/Winget on Windows, or <code>/Applications</code> on macOS. Every discovered binary is scanned and checked for world-writable or unusual SUID permissions.</p>
+
+    <h2>What Linux privileges does KAALCLAMAV need for eBPF and fanotify?</h2>
+    <p>Real-time <code>fanotify</code> mount watching requires <code>CAP_SYS_ADMIN</code>, and CO-RE eBPF tracepoints require <code>CAP_BPF</code> and <code>CAP_PERFMON</code> (or root). When run unprivileged, KAALCLAMAV gracefully falls back to <code>inotify</code> and reports any missing visibility as a transparent coverage gap.</p>
+
+    <h2>How does KAALCLAMAV protect against malicious AI agents and MCP abuse?</h2>
+    <p>KAALCLAMAV ships signed YARA rules, NDJSON IOC feeds, and behavioral correlation that inspect MCP harness configs and live execution events for prompt-injection shell droppers, runaway shell-spawning loops, credential harvesting across SSH/browser paths, and C2 beaconing.</p>
+
+    <h2>Does KAALCLAMAV delete or quarantine files automatically?</h2>
+    <p>No—by default KAALCLAMAV runs in safe, report-only diagnostic mode. Opt-in automatic quarantine is enabled via <code>--quarantine-on-match</code> or the Qt6 UI settings panel, sealing threats in an inert vault with full SHA-256 verified restore support.</p>
+
+    <h2>How do SSD TBW consumption metrics work during scans?</h2>
+    <p>Scanning files only reads data and generates zero NAND flash wear. KAALCLAMAV probes NVMe and SATA SSDs (including Btrfs subvolumes), meters read bytes versus report/updater/quarantine writes, and reports the exact TBW fraction consumed per run.</p>
+  </main>
+  <footer>
+    <p><a href="index.html">&larr; Back to KAALCLAMAV Home</a></p>
+  </footer>
+</body>
+</html>

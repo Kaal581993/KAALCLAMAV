@@ -170,6 +170,8 @@ static void emitv(struct kc_context *c, enum kc_level level, const char *code, c
         /* Escaping also prevents filenames/log messages from controlling the terminal. */
         (void)dprintf(STDOUT_FILENO, "[%s] %s | %s | %s\n", names[level], a, b, d);
     }
+    if (c->emit_hook)
+        c->emit_hook(level, a, b, d, c->emit_hook_ctx);
     free(a);
     free(b);
     free(d);
@@ -203,6 +205,8 @@ static void emitv(struct kc_context *c, enum kc_level level, const char *code, c
             c->report_failed = true;
             ++c->stats.gaps;
             kc_stop = 1;
+        } else {
+            kaal_tbw_record_report_write(&c->tbw, (uint64_t)n);
         }
         if (locked == 0) {
             lock.l_type = F_UNLCK;

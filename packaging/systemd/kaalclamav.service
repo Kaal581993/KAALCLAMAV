@@ -1,0 +1,15 @@
+[Unit]
+Description=KAALCLAMAV Real-Time Kernel & Agentic Threat Daemon
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/kaalclamav --watch --ipc --duration 0
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/kaalclam /run/kaalclamav
+
+[Install]
+WantedBy=multi-user.target

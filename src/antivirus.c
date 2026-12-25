@@ -1,9 +1,13 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+#include "kaal_apps.h"
+#include "kaal_quarantine.h"
+#include "kaal_rules.h"
 #include "kaalclam.h"
 #include <clamav.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <pwd.h>
 #include <stdlib.h>
 #include <string.h>
@@ -387,9 +391,12 @@ static void signature_age(struct kc_context *c, const char *db) {
 struct scan_walk {
     struct kc_context *c;
     struct cl_engine *engine;
+    const kaal_yara_engine_t *yara;
+    const kaal_ioc_store_t *iocs;
     struct kc_map seen;
     uint64_t visited;
     bool exhausted;
+    pthread_mutex_t lock;
 };
 static void scan_fd(struct scan_walk *w, int fd, const char *path) {
     struct kc_context *c = w->c;
@@ -406,24 +413,29 @@ static void scan_fd(struct scan_walk *w, int fd, const char *path) {
         close(fd);
         return;
     }
+    pthread_mutex_lock(&w->lock);
     uint64_t previous;
     if (kc_map_get(&w->seen, (uint64_t)before.st_ino, &previous) &&
         previous == (uint64_t)before.st_dev) {
+        pthread_mutex_unlock(&w->lock);
         close(fd);
         return;
     }
     if (!kc_map_put(&w->seen, (uint64_t)before.st_ino, (uint64_t)before.st_dev)) {
+        pthread_mutex_unlock(&w->lock);
         close(fd);
         kc_stop = 1;
         return;
     }
     if (c->stats.files + c->stats.skipped >= c->cfg.max_files) {
         w->exhausted = true;
+        pthread_mutex_unlock(&w->lock);
         close(fd);
         return;
     }
     if ((uint64_t)before.st_size > c->cfg.max_file_bytes) {
         ++c->stats.skipped;
+        pthread_mutex_unlock(&w->lock);
         kc_emit(c, KC_GAP, "av.file_size_limit", path,
                 "bytes=%llu exceeds max_file_bytes=%llu; not scanned.",
                 (unsigned long long)before.st_size, (unsigned long long)c->cfg.max_file_bytes);
@@ -432,9 +444,14 @@ static void scan_fd(struct scan_walk *w, int fd, const char *path) {
     }
     if ((uint64_t)before.st_size > c->cfg.max_total_bytes - c->stats.bytes) {
         w->exhausted = true;
+        pthread_mutex_unlock(&w->lock);
         close(fd);
         return;
     }
+    ++c->stats.files;
+    c->stats.bytes += (uint64_t)before.st_size;
+    kaal_tbw_record_read(&c->tbw, (uint64_t)before.st_size);
+    pthread_mutex_unlock(&w->lock);
     struct scan_context sc = {.c = c, .path = path};
     struct cl_scan_options options = {0};
     options.general = CL_SCAN_GENERAL_ALLMATCHES | CL_SCAN_GENERAL_HEURISTICS;
@@ -457,13 +474,24 @@ static void scan_fd(struct scan_walk *w, int fd, const char *path) {
     scanned_bytes = (uint64_t)blocks * CL_COUNT_PRECISION;
     matched = result == CL_VIRUS;
 #endif
-    ++c->stats.files;
-    c->stats.bytes += (uint64_t)before.st_size;
     enum kc_scan_class classification = kc_scan_classify(result, matched, signature);
     enum kc_scan_class coverage =
         kc_scan_classify(result == CL_VIRUS ? CL_SUCCESS : result, false, NULL);
     if (classification == KC_SCAN_MATCH && !sc.matches)
         record_alert(&sc, signature ? signature : "Unnamed.ClamAV.Match");
+    if (w->yara && kaal_yara_scan_file(w->yara, path, c) > 0)
+        ++sc.matches;
+    if (sc.matches && c->cfg.quarantine_on_match && strncmp(path, "/proc/", 6) != 0) {
+        kaal_quarantine_entry_t qe;
+        char qerr[256];
+        if (kaal_quarantine_seal(c->cfg.state, path, signature ? signature : "KaalClamAV.Match",
+                                 &c->tbw, &qe, qerr, sizeof(qerr))) {
+            ++c->stats.quarantined;
+            kc_emit(c, KC_INFO, "quarantine.sealed", path, "id=%s sha256=%s", qe.id, qe.sha256);
+        } else {
+            kc_emit(c, KC_GAP, "quarantine.failed", path, "%s", qerr);
+        }
+    }
     if ((classification == KC_SCAN_LIMIT || coverage == KC_SCAN_LIMIT) && !sc.limits) {
         ++c->stats.limits;
         kc_emit(c, KC_GAP, "av.scan_limit", path,
@@ -495,11 +523,74 @@ static bool excluded(struct scan_walk *w, const char *path) {
         if (!strncmp(path, virtual_roots[i], n) && (path[n] == '/' || !path[n]))
             return true;
     }
+    for (size_t i = 0; i < w->c->cfg.exclude_count; ++i) {
+        const char *ex = w->c->cfg.exclude_paths[i];
+        size_t exn = strlen(ex);
+        if (exn && !strncmp(path, ex, exn) && (path[exn] == '/' || !path[exn]))
+            return true;
+    }
     size_t n = strlen(w->c->cfg.state);
     return (!strncmp(path, w->c->cfg.state, n) && (path[n] == '/' || !path[n])) ||
            !strcmp(path, w->c->cfg.report);
 }
-static void scan_walk(struct scan_walk *w, const char *path, unsigned depth) {
+struct scan_queue {
+    struct scan_walk *walk;
+    char *items[512];
+    size_t head, tail, count;
+    bool closing;
+    pthread_mutex_t mu;
+    pthread_cond_t not_empty, not_full;
+};
+
+static void queue_push(struct scan_queue *q, const char *path) {
+    char *dup = strdup(path);
+    if (!dup)
+        return;
+    pthread_mutex_lock(&q->mu);
+    while (q->count == 512 && !q->closing && !kc_stop)
+        pthread_cond_wait(&q->not_full, &q->mu);
+    if (q->closing || kc_stop) {
+        pthread_mutex_unlock(&q->mu);
+        free(dup);
+        return;
+    }
+    q->items[q->tail] = dup;
+    q->tail = (q->tail + 1) % 512;
+    ++q->count;
+    pthread_cond_signal(&q->not_empty);
+    pthread_mutex_unlock(&q->mu);
+}
+
+static void *worker_thread_fn(void *arg) {
+    struct scan_queue *q = (struct scan_queue *)arg;
+    for (;;) {
+        pthread_mutex_lock(&q->mu);
+        while (q->count == 0 && !q->closing && !kc_stop)
+            pthread_cond_wait(&q->not_empty, &q->mu);
+        if ((q->count == 0 && q->closing) || kc_stop) {
+            pthread_mutex_unlock(&q->mu);
+            break;
+        }
+        char *path = q->items[q->head];
+        q->items[q->head] = NULL;
+        q->head = (q->head + 1) % 512;
+        --q->count;
+        pthread_cond_signal(&q->not_full);
+        pthread_mutex_unlock(&q->mu);
+
+        if (path) {
+            int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+            if (fd < 0)
+                kc_emit(q->walk->c, KC_GAP, "av.file_unavailable", path, "%s", strerror(errno));
+            else
+                scan_fd(q->walk, fd, path);
+            free(path);
+        }
+    }
+    return NULL;
+}
+
+static void scan_walk(struct scan_walk *w, const char *path, unsigned depth, struct scan_queue *q) {
     if (kc_stop || w->exhausted)
         return;
     if (depth > 32) {
@@ -550,7 +641,7 @@ static void scan_walk(struct scan_walk *w, const char *path, unsigned depth) {
                 continue;
             char next[PATH_MAX];
             if (kc_path(next, path, e->d_name))
-                scan_walk(w, next, depth + 1);
+                scan_walk(w, next, depth + 1, q);
             else
                 kc_emit(w->c, KC_GAP, "av.path_too_long", path, "A child path exceeds PATH_MAX.");
         }
@@ -562,6 +653,10 @@ static void scan_walk(struct scan_walk *w, const char *path, unsigned depth) {
         if (depth == 0 || S_ISDIR(st.st_mode))
             kc_emit(w->c, KC_GAP, "av.unsupported_path", path,
                     "Non-regular files and directory symlinks are not scanned.");
+        return;
+    }
+    if (q) {
+        queue_push(q, real);
         return;
     }
     int fd = open(real, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
@@ -601,6 +696,10 @@ int kc_av_worker(struct kc_context *c, int statsfd) {
     int exitcode = 0;
     struct cl_engine *engine = NULL;
     struct scan_walk walk = {.c = c};
+    pthread_mutex_init(&walk.lock, NULL);
+    kaal_yara_engine_t *yara = NULL;
+    kaal_ioc_store_t iocs;
+    kaal_ioc_init(&iocs);
     if (cl_init(CL_INIT_DEFAULT) != CL_SUCCESS) {
         kc_emit(c, KC_GAP, "av.initialization", "libclamav", "Initialization failed.");
         exitcode = 2;
@@ -666,12 +765,73 @@ int kc_av_worker(struct kc_context *c, int statsfd) {
             cl_retver(), signatures, (unsigned long long)c->cfg.max_file_bytes,
             (unsigned long long)c->cfg.max_total_bytes, c->cfg.scan_timeout);
     walk.engine = engine;
+    yara = kaal_yara_create();
+    if (yara) {
+        unsigned yrules = 0;
+        char yerr[256] = {0};
+        char feed_dir[PATH_MAX];
+        if (kc_path(feed_dir, c->cfg.state, "feeds/current") && access(feed_dir, R_OK) == 0)
+            (void)kaal_yara_load_dir(yara, feed_dir, &yrules, yerr, sizeof(yerr));
+        if (access("rules", R_OK) == 0)
+            (void)kaal_yara_load_dir(yara, "rules", &yrules, yerr, sizeof(yerr));
+        walk.yara = yara;
+    }
+    char ioc_path[PATH_MAX];
+    char ierr[256] = {0};
+    if (kc_path(ioc_path, c->cfg.state, "feeds/current/default_iocs.ndjson") &&
+        access(ioc_path, R_OK) == 0)
+        (void)kaal_ioc_load_ndjson(&iocs, ioc_path, ierr, sizeof(ierr));
+    else if (access("rules/default_iocs.ndjson", R_OK) == 0)
+        (void)kaal_ioc_load_ndjson(&iocs, "rules/default_iocs.ndjson", ierr, sizeof(ierr));
+    walk.iocs = &iocs;
+
     if (!kc_map_init(&walk.seen, 512)) {
         exitcode = 2;
         goto done;
     }
-    for (size_t i = 0; i < c->cfg.scan_path_count && !kc_stop && !walk.exhausted; ++i)
-        scan_walk(&walk, c->cfg.scan_paths[i], 0);
+    if (c->cfg.scan_apps && !kc_stop) {
+        kaal_apps_stats_t astats;
+        (void)kaal_apps_scan(c, engine, yara, &iocs, &c->tbw, &astats);
+    }
+    if (c->cfg.scan_full && !kc_stop) {
+        unsigned nthreads = c->cfg.scan_threads > 1 ? c->cfg.scan_threads : 1;
+        if (nthreads > 16)
+            nthreads = 16;
+        if (nthreads > 1) {
+            struct scan_queue q = {.walk = &walk};
+            pthread_mutex_init(&q.mu, NULL);
+            pthread_cond_init(&q.not_empty, NULL);
+            pthread_cond_init(&q.not_full, NULL);
+            pthread_t tids[16];
+            unsigned started = 0;
+            for (unsigned t = 0; t < nthreads; ++t) {
+                if (pthread_create(&tids[t], NULL, worker_thread_fn, &q) == 0)
+                    ++started;
+            }
+            if (started > 0) {
+                scan_walk(&walk, "/", 0, &q);
+                pthread_mutex_lock(&q.mu);
+                q.closing = true;
+                pthread_cond_broadcast(&q.not_empty);
+                pthread_cond_broadcast(&q.not_full);
+                pthread_mutex_unlock(&q.mu);
+                for (unsigned t = 0; t < started; ++t)
+                    pthread_join(tids[t], NULL);
+            } else {
+                scan_walk(&walk, "/", 0, NULL);
+            }
+            for (size_t i = 0; i < 512; ++i)
+                free(q.items[i]);
+            pthread_cond_destroy(&q.not_empty);
+            pthread_cond_destroy(&q.not_full);
+            pthread_mutex_destroy(&q.mu);
+        } else {
+            scan_walk(&walk, "/", 0, NULL);
+        }
+    } else {
+        for (size_t i = 0; i < c->cfg.scan_path_count && !kc_stop && !walk.exhausted; ++i)
+            scan_walk(&walk, c->cfg.scan_paths[i], 0, NULL);
+    }
     if (c->cfg.scan_processes && !walk.exhausted && !kc_stop)
         scan_live_executables(&walk);
     if (walk.exhausted)
@@ -680,10 +840,13 @@ int kc_av_worker(struct kc_context *c, int statsfd) {
     if (kc_stop)
         kc_emit(c, KC_GAP, "av.interrupted", "scan",
                 "Signature scan interrupted; coverage is partial.");
-    if (!c->stats.files)
+    if (!c->stats.files && !c->cfg.scan_apps)
         kc_emit(c, KC_GAP, "av.no_files_scanned", "scan",
                 "No regular files were scanned; no signature coverage was established.");
 done:
+    kaal_ioc_destroy(&iocs);
+    kaal_yara_destroy(yara);
+    pthread_mutex_destroy(&walk.lock);
     kc_map_destroy(&walk.seen);
     if (engine)
         cl_engine_free(engine);
@@ -779,6 +942,7 @@ int kc_selftest_av(void) {
         failures = 1;
         goto done;
     }
+    pthread_mutex_init(&walk.lock, NULL);
     install_callback(engine);
     int fd = open(sample, O_RDONLY | O_CLOEXEC);
     if (fd < 0) {
@@ -789,10 +953,10 @@ int kc_selftest_av(void) {
     if (context->stats.files != 1 || context->stats.malware != 1 || context->stats.alerts != 1 ||
         context->stats.gaps)
         failures = 1;
-    scan_walk(&walk, report, 0);
+    scan_walk(&walk, report, 0, NULL);
     if (context->stats.files != 1 || context->stats.gaps)
         failures = 1;
-    scan_walk(&walk, missing, 0);
+    scan_walk(&walk, missing, 0, NULL);
     if (context->stats.gaps != 1)
         failures = 1;
     f = fopen(sample, "we");
@@ -816,6 +980,7 @@ int kc_selftest_av(void) {
     if (kc_scan_classify(result, matched, name) != KC_SCAN_CLEAN)
         failures = 1;
 done:
+    pthread_mutex_destroy(&walk.lock);
     kc_map_destroy(&walk.seen);
     if (context) {
         if (context->report_fd >= 0)

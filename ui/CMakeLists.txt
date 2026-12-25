@@ -1,0 +1,16 @@
+set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTORCC ON)
+
+add_executable(kaalclamav-ui
+    src/main.cpp
+    src/IpcClient.cpp
+    src/IpcClient.h
+    src/MainWindow.cpp
+    src/MainWindow.h
+    resources.qrc
+)
+
+target_include_directories(kaalclamav-ui PRIVATE ${CMAKE_SOURCE_DIR}/include)
+target_link_libraries(kaalclamav-ui PRIVATE Qt6::Widgets Qt6::Network)
+
+install(TARGETS kaalclamav-ui RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

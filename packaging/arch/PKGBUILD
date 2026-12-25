@@ -1,0 +1,33 @@
+# Maintainer: KAALCLAMAV Project <security@kaalclamav.org>
+pkgname=kaalclamav
+pkgver=0.2.0
+pkgrel=1
+pkgdesc="Cross-platform C17 antivirus, eBPF/kernel monitor, SSD TBW meter, and agentic threat suite"
+arch=('x86_64' 'aarch64')
+url="https://github.com/Kaal581993/KAALCLAMAV"
+license=('GPL-2.0-or-later')
+depends=('clamav' 'openssl' 'curl' 'systemd-libs' 'libinput' 'libbpf' 'libalpm' 'libarchive' 'qt6-base')
+makedepends=('cmake' 'ninja' 'clang' 'pkgconf')
+provides=('kaalclam')
+conflicts=('kaalclam')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+  cmake -B build -S "KAALCLAMAV-$pkgver" -G Ninja \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_BUILD_TYPE=RelWithDebInfo
+  cmake --build build
+}
+
+check() {
+  ctest --test-dir build --output-on-failure
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install build
+  install -Dm644 "KAALCLAMAV-$pkgver/packaging/systemd/kaalclamav.service" \
+    "$pkgdir/usr/lib/systemd/system/kaalclamav.service"
+  install -Dm644 "KAALCLAMAV-$pkgver/packaging/systemd/kaal-updater.timer" \
+    "$pkgdir/usr/lib/systemd/system/kaal-updater.timer"
+}

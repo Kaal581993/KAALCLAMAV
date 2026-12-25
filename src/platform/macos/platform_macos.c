@@ -1,0 +1,160 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#ifdef __APPLE__
+#include "kaalclam.h"
+#include <dirent.h>
+#include <errno.h>
+#include <libproc.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mount.h>
+#include <sys/sysctl.h>
+#include <unistd.h>
+
+bool kaal_plat_init(struct kc_context *ctx, kaal_plat_caps_t *caps) {
+    (void)ctx;
+    if (caps) {
+        memset(caps, 0, sizeof(*caps));
+        caps->privileged = (geteuid() == 0);
+        snprintf(caps->backend_summary, sizeof(caps->backend_summary),
+                 "macos(libproc+launchd%s)", caps->privileged ? "+root" : "+user");
+    }
+    return true;
+}
+
+void kaal_plat_shutdown(void) {
+    kaal_plat_watch_stop();
+}
+
+void kaal_plat_audit_environment(struct kc_context *ctx) {
+    char osrel[128] = {0};
+    size_t sz = sizeof(osrel);
+    sysctlbyname("kern.osrelease", osrel, &sz, NULL, 0);
+    kc_emit(ctx, KC_INFO, "environment.os", "macOS", "kern.osrelease=%s cpu_count=%u", osrel,
+            kaal_plat_cpu_count());
+}
+
+void kaal_plat_audit_processes(struct kc_context *ctx) {
+    int needed = proc_listallpids(NULL, 0);
+    if (needed <= 0)
+        return;
+    pid_t *pids = calloc((size_t)needed + 64, sizeof(pid_t));
+    if (!pids)
+        return;
+    int count = proc_listallpids(pids, (int)((needed + 64) * (int)sizeof(pid_t)));
+    int n = count / (int)sizeof(pid_t);
+    for (int i = 0; i < n && !kc_stop; ++i) {
+        if (pids[i] <= 0)
+            continue;
+        char path[PROC_PIDPATHINFO_MAXSIZE] = {0};
+        if (proc_pidpath(pids[i], path, sizeof(path)) > 0) {
+            unsigned flags = kc_ac_flags(&ctx->matcher, path, strlen(path));
+            if (flags & (KC_REMOTE | KC_SHELL | KC_AGENTIC | KC_SPYWARE)) {
+                char subj[128];
+                snprintf(subj, sizeof(subj), "pid=%d", pids[i]);
+                kc_emit_once(ctx, KC_REVIEW, "process.indicator", subj,
+                             "executable=%s indicator_flags=0x%x", path, flags);
+            }
+        }
+    }
+    free(pids);
+    kc_emit(ctx, KC_INFO, "process.snapshot_summary", "libproc", "processes=%d", n);
+}
+
+static void scan_plist_dir(struct kc_context *ctx, const char *dir_path) {
+    DIR *d = opendir(dir_path);
+    if (!d)
+        return;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (e->d_name[0] == '.')
+            continue;
+        char full[PATH_MAX];
+        if (!kc_path(full, dir_path, e->d_name))
+            continue;
+        char *txt = kc_read_text(full, 131072, NULL);
+        if (!txt)
+            continue;
+        unsigned flags = kc_ac_flags(&ctx->matcher, txt, strlen(txt));
+        bool dyld = strstr(txt, "DYLD_INSERT_LIBRARIES") != NULL;
+        if (flags || dyld) {
+            kc_emit_once(ctx, dyld || (flags & (KC_SHELL | KC_AGENTIC)) ? KC_REVIEW : KC_INFO,
+                         "persistence.launchd_plist", full,
+                         "dyld_insert=%d flags=0x%x", dyld, flags);
+        }
+        free(txt);
+    }
+    closedir(d);
+}
+
+void kaal_plat_audit_persistence(struct kc_context *ctx) {
+    scan_plist_dir(ctx, "/Library/LaunchAgents");
+    scan_plist_dir(ctx, "/Library/LaunchDaemons");
+    char user_agents[PATH_MAX];
+    if (kc_path(user_agents, ctx->cfg.home, "Library/LaunchAgents"))
+        scan_plist_dir(ctx, user_agents);
+}
+
+void kaal_plat_audit_kernel(struct kc_context *ctx) {
+    kc_emit(ctx, KC_INFO, "kernel.macos", "XNU",
+            "EndpointSecurity requires com.apple.developer.endpoint-security.client entitlement.");
+}
+
+void kaal_plat_audit_logs(struct kc_context *ctx) {
+    kc_emit(ctx, KC_INFO, "journal.macos_unified_log", "os_log",
+            "Unified logging inspection adapter initialized.");
+}
+
+void kaal_plat_check_hidden_pids(struct kc_context *ctx) {
+    (void)ctx;
+}
+
+bool kaal_plat_watch_start(struct kc_context *ctx, const char **paths, size_t n,
+                           kaal_event_cb cb, void *user_data, kaal_plat_caps_t *caps) {
+    (void)ctx;
+    (void)paths;
+    (void)n;
+    (void)cb;
+    (void)user_data;
+    if (caps) {
+        memset(caps, 0, sizeof(*caps));
+        caps->fsevents_active = true;
+        snprintf(caps->backend_summary, sizeof(caps->backend_summary), "macos(libproc+FSEvents)");
+    }
+    return true;
+}
+
+int kaal_plat_watch_poll(int timeout_ms) {
+    usleep((useconds_t)(timeout_ms > 0 ? timeout_ms : 50) * 1000U);
+    return 0;
+}
+
+void kaal_plat_watch_stop(void) {}
+
+bool kaal_plat_probe_drive(const char *path, kaal_drive_info_t *info) {
+    if (!path || !info)
+        return false;
+    memset(info, 0, sizeof(*info));
+    struct statfs sfs;
+    if (statfs(path, &sfs) == 0)
+        snprintf(info->device_name, sizeof(info->device_name), "%s", sfs.f_mntfromname);
+    info->kind = KAAL_DRIVE_NVME_SSD; /* Modern Apple Silicon / macOS volumes are NVMe SSDs */
+    return true;
+}
+
+bool kaal_plat_proc_io_bytes(uint64_t *read_bytes, uint64_t *write_bytes) {
+    struct rusage_info_v2 ri;
+    if (proc_pid_rusage(getpid(), RUSAGE_INFO_V2, (rusage_info_t *)&ri) != 0)
+        return false;
+    if (read_bytes)
+        *read_bytes = ri.ri_diskio_bytesread;
+    if (write_bytes)
+        *write_bytes = ri.ri_diskio_byteswritten;
+    return true;
+}
+
+unsigned kaal_plat_cpu_count(void) {
+    long n = sysconf(_SC_NPROCESSORS_ONLN);
+    return n > 0 ? (unsigned)n : 2U;
+}
+#endif

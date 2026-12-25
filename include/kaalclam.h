@@ -1,7 +1,11 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #ifndef KAALCLAM_H
 #define KAALCLAM_H
+#ifndef _GNU_SOURCE
 #define _GNU_SOURCE 1
+#endif
+#include "kaal_platform.h"
+#include "kaal_tbw.h"
 #include <limits.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -10,8 +14,9 @@
 #include <stdio.h>
 #include <sys/types.h>
 
-#define KC_VERSION "0.1.1"
+#define KC_VERSION "0.2.0"
 #define KC_MAX_PATHS 128
+#define KC_MAX_EXCLUDES 64
 #define KC_MAX_DEVICES 128
 #define KC_MAX_PATTERNS 64
 #define KC_MIB (1024ULL * 1024ULL)
@@ -25,23 +30,31 @@ enum kc_pattern_flags {
     KC_ROOTKIT_NAME = 16,
     KC_KERNEL_FAULT = 32,
     KC_INPUT_FAULT = 64,
-    KC_AUTH = 128
+    KC_AUTH = 128,
+    KC_AGENTIC = 256,
+    KC_SPYWARE = 512
 };
 
 struct kc_config {
-    unsigned duration, interval, update_interval, updater_timeout, scan_timeout;
+    unsigned duration, interval, update_interval, updater_timeout, scan_timeout, scan_threads;
     unsigned max_files, journal_hours;
     uint64_t max_file_bytes, max_total_bytes, max_report_bytes;
+    uint64_t ssd_rated_tbw_tb, ssd_session_budget_mb;
     bool watch, hands_off, update, signatures, update_only, scan_processes, default_scope, live;
-    char report[PATH_MAX], state[PATH_MAX], home[PATH_MAX];
+    bool scan_full, scan_apps, quarantine_on_match, daemon_ipc;
+    char report[PATH_MAX], state[PATH_MAX], home[PATH_MAX], ipc_endpoint[256];
     const char *scan_paths[KC_MAX_PATHS];
     size_t scan_path_count;
+    const char *exclude_paths[KC_MAX_EXCLUDES];
+    size_t exclude_count;
     const char *baseline_create, *baseline_check;
+    const char *quarantine_restore_id, *quarantine_restore_to, *quarantine_delete_id;
+    bool quarantine_list;
     uid_t desktop_uid;
 };
 
 struct kc_stats {
-    uint64_t info, review, alerts, gaps, files, bytes, malware, limits, skipped;
+    uint64_t info, review, alerts, gaps, files, bytes, malware, limits, skipped, quarantined;
 };
 
 struct kc_map_entry {
@@ -55,27 +68,36 @@ struct kc_map {
 struct kc_ac_node {
     int next[128], fail;
     uint64_t outputs;
+    uint32_t *extra_outputs;
+    size_t extra_count, extra_cap;
 };
 struct kc_pattern {
     const char *text;
+    char *owned;
     unsigned flags;
 };
 struct kc_ac {
     struct kc_ac_node *nodes;
     size_t count, capacity;
-    struct kc_pattern patterns[KC_MAX_PATTERNS];
-    size_t pattern_count;
+    struct kc_pattern *patterns;
+    size_t pattern_count, pattern_cap;
     bool built;
 };
+
+typedef void (*kc_emit_hook_fn)(enum kc_level level, const char *code, const char *subject,
+                                const char *detail, void *user_data);
 
 struct kc_context {
     struct kc_config cfg;
     struct kc_stats stats;
     struct kc_ac matcher;
     struct kc_map reported;
+    kaal_tbw_tracker_t tbw;
     int report_fd;
     bool report_full, report_failed, namespace_limited;
     uint64_t started_ms;
+    kc_emit_hook_fn emit_hook;
+    void *emit_hook_ctx;
 };
 
 extern volatile sig_atomic_t kc_stop;

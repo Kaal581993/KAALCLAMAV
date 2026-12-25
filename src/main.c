@@ -1,4 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+#include "kaal_ipc.h"
+#include "kaal_json.h"
+#include "kaal_quarantine.h"
+#include "kaal_rules.h"
+#include "kaal_updater.h"
 #include "kaalclam.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -11,54 +16,96 @@
 #include <time.h>
 #include <unistd.h>
 
+#define MAX_RING_ALERTS 128
+
+struct ipc_alert_item {
+    uint64_t time_unix_ms;
+    char level[16];
+    char code[64];
+    char subject[256];
+    char detail[512];
+};
+
+struct daemon_ipc_state {
+    struct kc_context *ctx;
+    kaal_ipc_server_t *srv;
+    kaal_plat_caps_t plat_caps;
+    kaal_behavior_ctx_t *behavior;
+    kaal_ioc_store_t iocs;
+    pid_t worker;
+    int worker_fd;
+    bool scan_running;
+    char active_scan_mode[32];
+    uint64_t last_update_unix;
+    char last_update_status[64];
+    struct ipc_alert_item alerts[MAX_RING_ALERTS];
+    size_t alert_head;
+    size_t alert_count;
+};
+
 static void stop_handler(int signal_number) {
     (void)signal_number;
     kc_stop = 1;
 }
+
 static void usage(FILE *out) {
     fputs(
-        "KaalClam " KC_VERSION " — Linux input, kernel and malware diagnostics (C)\n"
-        "Usage: KaalClam [options]\n\n"
-        "  --duration SEC          Observe input for SEC seconds (default 300; 0=snapshot)\n"
-        "  --watch                 Observe continuously until Ctrl+C; refresh signatures "
-        "periodically\n"
+        "KAALCLAMAV (kaalclamav) " KC_VERSION
+        " — Cross-platform kernel, spyware & agentic threat suite (C)\n"
+        "Usage: kaalclamav [options]\n\n"
+        "Scan & Monitor Modes:\n"
+        "  --duration SEC          Observe input/system for SEC seconds (default 300; 0=snapshot)\n"
+        "  --watch                 Real-time daemon mode (fanotify/eBPF/ETW + periodic sweeps)\n"
         "  --live                  Print new connection owners and review/coverage findings\n"
-        "  --hands-off             You will not touch input devices during observation\n"
+        "  --hands-off             Assume no user input during observation\n"
         "  --scan PATH             Signature scan scope (repeatable; replaces default paths)\n"
-        "  --scan-processes        Include accessible live executable file objects\n"
+        "  --scan-full             Multi-threaded full system scan with exclusions\n"
+        "  --scan-apps             Enumerate & scan installed OS packages/apps + integrity\n"
+        "  --exclude PATH          Exclude path prefix during --scan-full (repeatable)\n"
+        "  --threads N             Worker threads for --scan-full (1..16, default CPU count)\n"
+        "  --scan-processes        Include accessible live executable file objects\n\n"
+        "Signatures, Quarantine & Updates:\n"
         "  --no-signatures         Hardware/kernel/process checks only; no updater\n"
         "  --no-update             Use existing signatures without refreshing\n"
         "  --update-only           Refresh official signatures, then exit\n"
         "  --update-interval SEC   Refresh interval, 3600..86400 (default 14400)\n"
-        "  --updater-timeout SEC   FreshClam timeout (default 120)\n"
+        "  --updater-timeout SEC   Updater timeout (default 120)\n"
+        "  --quarantine-on-match   Opt-in: move confirmed malware/YARA alerts to quarantine\n"
+        "  --quarantine-list       List quarantined items and exit\n"
+        "  --quarantine-restore ID Restore quarantined item ID and exit\n"
+        "  --quarantine-restore-to PATH  Optional destination path for --quarantine-restore\n"
+        "  --quarantine-delete ID  Permanently delete quarantined item ID and exit\n\n"
+        "Limits, SSD TBW & IPC:\n"
         "  --scan-timeout SEC      Engine time budget per file (default 20)\n"
         "  --max-file-mb MB        File scan size limit (default 256)\n"
         "  --max-total-mb MB       Total input-file byte budget (default 1024)\n"
         "  --max-files COUNT       File-count budget (default 5000)\n"
         "  --max-report-mb MB      Stop before report exceeds this limit (default 64)\n"
-        "  --interval SEC         Process snapshot interval (default 30)\n"
-        "  --journal-hours HOURS  Journal lookback (default 24)\n"
-        "  --report FILE          New private JSONL report; existing files are never overwritten\n"
-        "  --state-dir DIR        Private signature/update state (absolute path)\n"
-        "  --baseline-create FILE Create SHA256 baseline of --scan paths; separate mode\n"
-        "  --baseline-check FILE  Compare files with an existing baseline; separate mode\n"
-        "  --self-test            Test native signature engine with an inert local test marker\n"
-        "  --help                 Show help\n"
-        "  --version              Show version\n\n"
-        "Refreshes official ClamAV signatures automatically unless --no-update is given.\n"
-        "No deletion, quarantine, device grabbing, kernel modules, or settings changes.\n"
-        "A normal host terminal/root run is required for some device/kernel/process checks.\n"
-        "A compromised kernel may falsify every live view: no exhaustive malware guarantee.\n"
-        "Exit: 0=completed, 1=signature alert, 2=incomplete coverage/error, 3=review findings\n"
-        "      (including baseline changes). Alerts take precedence over coverage gaps.\n",
+        "  --ssd-rated-tbw TB      Rated SSD endurance in TBW for wear % (default 600)\n"
+        "  --ssd-budget-mb MB      Optional per-session write wear budget in MiB (0=unlimited)\n"
+        "  --interval SEC          Process snapshot interval (default 30)\n"
+        "  --journal-hours HOURS   Journal lookback (default 24)\n"
+        "  --report FILE           New private JSONL report; existing files never overwritten\n"
+        "  --state-dir DIR         Private signature/quarantine state (absolute path)\n"
+        "  --ipc                   Enable local JSON-RPC IPC server for Qt6 UI\n"
+        "  --ipc-socket PATH       Custom IPC Unix socket / Named Pipe endpoint\n"
+        "  --baseline-create FILE  Create SHA256 baseline of --scan paths\n"
+        "  --baseline-check FILE   Compare files with an existing baseline\n"
+        "  --self-test             Test native signature engine with an inert marker\n"
+        "  --help                  Show help\n"
+        "  --version               Show version\n\n"
+        "Quarantine is opt-in (--quarantine-on-match); default mode is non-destructive.\n"
+        "Exit: 0=completed, 1=signature alert, 2=incomplete coverage/error, 3=review findings\n",
         out);
 }
+
 static bool set_path(char out[PATH_MAX], const char *s) {
     if (!s || strlen(s) >= PATH_MAX)
         return false;
     memcpy(out, s, strlen(s) + 1);
     return true;
 }
+
 static int config(struct kc_config *c, int argc, char **argv) {
     memset(c, 0, sizeof(*c));
     c->duration = 300;
@@ -66,11 +113,15 @@ static int config(struct kc_config *c, int argc, char **argv) {
     c->update_interval = 14400;
     c->updater_timeout = 120;
     c->scan_timeout = 20;
+    c->scan_threads = kaal_plat_cpu_count();
+    if (c->scan_threads > 8)
+        c->scan_threads = 8;
     c->max_files = 5000;
     c->journal_hours = 24;
     c->max_file_bytes = 256 * KC_MIB;
     c->max_total_bytes = 1024 * KC_MIB;
     c->max_report_bytes = 64 * KC_MIB;
+    c->ssd_rated_tbw_tb = 600;
     c->update = true;
     c->signatures = true;
     c->desktop_uid = getuid();
@@ -79,34 +130,49 @@ static int config(struct kc_config *c, int argc, char **argv) {
         c->desktop_uid = (uid_t)sudo_uid;
     struct passwd *pw = getpwuid(c->desktop_uid);
     if (!pw || !set_path(c->home, pw->pw_dir)) {
-        fprintf(stderr, "KaalClam: cannot determine user's home directory.\n");
+        fprintf(stderr, "kaalclamav: cannot determine user's home directory.\n");
         return -1;
     }
     if (geteuid() == 0)
         set_path(c->state, "/var/lib/kaalclam");
     else if (!kc_path(c->state, c->home, ".local/share/kaalclam"))
         return -1;
+    kaal_ipc_default_endpoint(c->ipc_endpoint, sizeof(c->ipc_endpoint));
+
     enum {
         OPT_DURATION = 256,
         OPT_WATCH,
         OPT_LIVE,
         OPT_HANDS,
         OPT_SCAN,
+        OPT_SCAN_FULL,
+        OPT_SCAN_APPS,
+        OPT_EXCLUDE,
+        OPT_THREADS,
         OPT_SCAN_PROC,
         OPT_NO_SIG,
         OPT_NO_UPDATE,
         OPT_UPDATE_ONLY,
         OPT_UPDATE_INTERVAL,
         OPT_UPDATE_TIMEOUT,
+        OPT_QUARANTINE_MATCH,
+        OPT_QUARANTINE_LIST,
+        OPT_QUARANTINE_RESTORE,
+        OPT_QUARANTINE_RESTORE_TO,
+        OPT_QUARANTINE_DELETE,
         OPT_SCAN_TIMEOUT,
         OPT_FILE_MB,
         OPT_TOTAL_MB,
         OPT_FILES,
         OPT_REPORT_MB,
+        OPT_SSD_TBW,
+        OPT_SSD_BUDGET,
         OPT_INTERVAL,
         OPT_HOURS,
         OPT_REPORT,
         OPT_STATE,
+        OPT_IPC,
+        OPT_IPC_SOCKET,
         OPT_BASE_CREATE,
         OPT_BASE_CHECK,
         OPT_SELF_TEST,
@@ -118,21 +184,34 @@ static int config(struct kc_config *c, int argc, char **argv) {
         {"live", no_argument, NULL, OPT_LIVE},
         {"hands-off", no_argument, NULL, OPT_HANDS},
         {"scan", required_argument, NULL, OPT_SCAN},
+        {"scan-full", no_argument, NULL, OPT_SCAN_FULL},
+        {"scan-apps", no_argument, NULL, OPT_SCAN_APPS},
+        {"exclude", required_argument, NULL, OPT_EXCLUDE},
+        {"threads", required_argument, NULL, OPT_THREADS},
         {"scan-processes", no_argument, NULL, OPT_SCAN_PROC},
         {"no-signatures", no_argument, NULL, OPT_NO_SIG},
         {"no-update", no_argument, NULL, OPT_NO_UPDATE},
         {"update-only", no_argument, NULL, OPT_UPDATE_ONLY},
         {"update-interval", required_argument, NULL, OPT_UPDATE_INTERVAL},
         {"updater-timeout", required_argument, NULL, OPT_UPDATE_TIMEOUT},
+        {"quarantine-on-match", no_argument, NULL, OPT_QUARANTINE_MATCH},
+        {"quarantine-list", no_argument, NULL, OPT_QUARANTINE_LIST},
+        {"quarantine-restore", required_argument, NULL, OPT_QUARANTINE_RESTORE},
+        {"quarantine-restore-to", required_argument, NULL, OPT_QUARANTINE_RESTORE_TO},
+        {"quarantine-delete", required_argument, NULL, OPT_QUARANTINE_DELETE},
         {"scan-timeout", required_argument, NULL, OPT_SCAN_TIMEOUT},
         {"max-file-mb", required_argument, NULL, OPT_FILE_MB},
         {"max-total-mb", required_argument, NULL, OPT_TOTAL_MB},
         {"max-files", required_argument, NULL, OPT_FILES},
         {"max-report-mb", required_argument, NULL, OPT_REPORT_MB},
+        {"ssd-rated-tbw", required_argument, NULL, OPT_SSD_TBW},
+        {"ssd-budget-mb", required_argument, NULL, OPT_SSD_BUDGET},
         {"interval", required_argument, NULL, OPT_INTERVAL},
         {"journal-hours", required_argument, NULL, OPT_HOURS},
         {"report", required_argument, NULL, OPT_REPORT},
         {"state-dir", required_argument, NULL, OPT_STATE},
+        {"ipc", no_argument, NULL, OPT_IPC},
+        {"ipc-socket", required_argument, NULL, OPT_IPC_SOCKET},
         {"baseline-create", required_argument, NULL, OPT_BASE_CREATE},
         {"baseline-check", required_argument, NULL, OPT_BASE_CHECK},
         {"self-test", no_argument, NULL, OPT_SELF_TEST},
@@ -149,7 +228,7 @@ static int config(struct kc_config *c, int argc, char **argv) {
             usage(stdout);
             return 1;
         case OPT_VERSION:
-            puts("KaalClam " KC_VERSION);
+            puts("KAALCLAMAV " KC_VERSION);
             return 1;
         case OPT_SELF_TEST: {
             int r = kc_selftest_av();
@@ -165,6 +244,52 @@ static int config(struct kc_config *c, int argc, char **argv) {
         case OPT_HANDS:
             c->hands_off = true;
             break;
+        case OPT_SCAN_FULL:
+            c->scan_full = true;
+            c->duration = 0;
+            if (c->max_files == 5000)
+                c->max_files = 500000;
+            if (c->max_total_bytes == 1024 * KC_MIB)
+                c->max_total_bytes = 65536 * KC_MIB;
+            break;
+        case OPT_SCAN_APPS:
+            c->scan_apps = true;
+            c->duration = 0;
+            break;
+        case OPT_EXCLUDE:
+            if (c->exclude_count >= KC_MAX_EXCLUDES) {
+                fprintf(stderr, "kaalclamav: too many --exclude paths.\n");
+                return -1;
+            }
+            c->exclude_paths[c->exclude_count++] = optarg;
+            break;
+        case OPT_THREADS:
+            number = true;
+            min = 1;
+            max = 16;
+            break;
+        case OPT_QUARANTINE_MATCH:
+            c->quarantine_on_match = true;
+            break;
+        case OPT_QUARANTINE_LIST:
+            c->quarantine_list = true;
+            break;
+        case OPT_QUARANTINE_RESTORE:
+            c->quarantine_restore_id = optarg;
+            break;
+        case OPT_QUARANTINE_RESTORE_TO:
+            c->quarantine_restore_to = optarg;
+            break;
+        case OPT_QUARANTINE_DELETE:
+            c->quarantine_delete_id = optarg;
+            break;
+        case OPT_IPC:
+            c->daemon_ipc = true;
+            break;
+        case OPT_IPC_SOCKET:
+            c->daemon_ipc = true;
+            snprintf(c->ipc_endpoint, sizeof(c->ipc_endpoint), "%s", optarg);
+            break;
         case OPT_NO_SIG:
             c->signatures = false;
             break;
@@ -176,7 +301,7 @@ static int config(struct kc_config *c, int argc, char **argv) {
             break;
         case OPT_SCAN:
             if (c->scan_path_count >= KC_MAX_PATHS) {
-                fprintf(stderr, "KaalClam: too many scan paths.\n");
+                fprintf(stderr, "kaalclamav: too many scan paths.\n");
                 return -1;
             }
             c->scan_paths[c->scan_path_count++] = optarg;
@@ -190,7 +315,7 @@ static int config(struct kc_config *c, int argc, char **argv) {
             break;
         case OPT_STATE:
             if (!set_path(c->state, optarg) || optarg[0] != '/') {
-                fprintf(stderr, "KaalClam: --state-dir must be an absolute path.\n");
+                fprintf(stderr, "kaalclamav: --state-dir must be an absolute path.\n");
                 return -1;
             }
             break;
@@ -234,6 +359,16 @@ static int config(struct kc_config *c, int argc, char **argv) {
             number = true;
             max = 1000000;
             break;
+        case OPT_SSD_TBW:
+            number = true;
+            min = 10;
+            max = 100000;
+            break;
+        case OPT_SSD_BUDGET:
+            number = true;
+            min = 0;
+            max = 1048576;
+            break;
         case OPT_INTERVAL:
             number = true;
             min = 5;
@@ -249,12 +384,15 @@ static int config(struct kc_config *c, int argc, char **argv) {
         }
         if (number) {
             if (!kc_number(optarg, min, max, &n)) {
-                fprintf(stderr, "KaalClam: invalid numeric option: %s\n", optarg);
+                fprintf(stderr, "kaalclamav: invalid numeric option: %s\n", optarg);
                 return -1;
             }
             switch (option) {
             case OPT_DURATION:
                 c->duration = (unsigned)n;
+                break;
+            case OPT_THREADS:
+                c->scan_threads = (unsigned)n;
                 break;
             case OPT_UPDATE_INTERVAL:
                 c->update_interval = (unsigned)n;
@@ -277,6 +415,12 @@ static int config(struct kc_config *c, int argc, char **argv) {
             case OPT_FILES:
                 c->max_files = (unsigned)n;
                 break;
+            case OPT_SSD_TBW:
+                c->ssd_rated_tbw_tb = n;
+                break;
+            case OPT_SSD_BUDGET:
+                c->ssd_session_budget_mb = n;
+                break;
             case OPT_INTERVAL:
                 c->interval = (unsigned)n;
                 break;
@@ -288,18 +432,20 @@ static int config(struct kc_config *c, int argc, char **argv) {
             }
         }
     }
+
     if (optind != argc || (c->baseline_create && c->baseline_check) ||
         (c->update_only && (!c->update || !c->signatures)) ||
         (c->update_only && (c->baseline_check || c->baseline_create)) ||
         ((c->baseline_check || c->baseline_create) && c->watch)) {
-        fprintf(stderr, "KaalClam: incompatible options or unexpected positional arguments.\n");
+        fprintf(stderr, "kaalclamav: incompatible options or unexpected positional arguments.\n");
         return -1;
     }
     if (c->baseline_create && !c->scan_path_count) {
-        fprintf(stderr, "KaalClam: --baseline-create requires explicit --scan paths.\n");
+        fprintf(stderr, "kaalclamav: --baseline-create requires explicit --scan paths.\n");
         return -1;
     }
-    if (!c->report[0]) {
+    if (!c->report[0] && !c->quarantine_list && !c->quarantine_restore_id &&
+        !c->quarantine_delete_id) {
         char cwd[PATH_MAX];
         if (!getcwd(cwd, sizeof(cwd)))
             return -1;
@@ -311,9 +457,10 @@ static int config(struct kc_config *c, int argc, char **argv) {
         if (!kc_path(c->report, cwd, leaf))
             return -1;
     }
-    c->scan_processes = processes_requested || !c->scan_path_count;
+    c->scan_processes = processes_requested || (!c->scan_path_count && !c->scan_full && !c->scan_apps);
     return 0;
 }
+
 static void default_scope(struct kc_config *c, char paths[24][PATH_MAX]) {
     c->default_scope = true;
     const char *relative[] = {".config/autostart",
@@ -338,6 +485,7 @@ static void default_scope(struct kc_config *c, char paths[24][PATH_MAX]) {
     for (size_t i = 0; i < sizeof(system) / sizeof(*system); ++i)
         c->scan_paths[c->scan_path_count++] = system[i];
 }
+
 static pid_t start_worker(struct kc_context *c, int *readfd) {
     int pipefd[2];
     if (pipe2(pipefd, O_CLOEXEC) < 0) {
@@ -363,6 +511,7 @@ static pid_t start_worker(struct kc_context *c, int *readfd) {
     (void)setpgid(pid, pid);
     return pid;
 }
+
 static bool reap_worker(struct kc_context *c, pid_t *pid, int *readfd) {
     if (!*pid)
         return true;
@@ -401,6 +550,8 @@ static bool reap_worker(struct kc_context *c, pid_t *pid, int *readfd) {
         c->stats.malware += s.malware;
         c->stats.limits += s.limits;
         c->stats.skipped += s.skipped;
+        c->stats.quarantined += s.quarantined;
+        kaal_tbw_record_read(&c->tbw, s.bytes);
     } else
         kc_emit(c, KC_GAP, "av.worker_incomplete", "scan",
                 "Worker ended without complete statistics; signature coverage is incomplete.");
@@ -409,6 +560,236 @@ static bool reap_worker(struct kc_context *c, pid_t *pid, int *readfd) {
                 "worker_wait_status=%d; review preceding scan errors.", status);
     return true;
 }
+
+static void on_emit_ring(enum kc_level level, const char *code, const char *subject,
+                         const char *detail, void *user_data) {
+    struct daemon_ipc_state *st = (struct daemon_ipc_state *)user_data;
+    if (!st || level == KC_INFO)
+        return;
+    static const char *lnames[] = {"info", "review", "alert", "unavailable"};
+    struct ipc_alert_item *slot = &st->alerts[st->alert_head];
+    st->alert_head = (st->alert_head + 1) % MAX_RING_ALERTS;
+    if (st->alert_count < MAX_RING_ALERTS)
+        ++st->alert_count;
+    slot->time_unix_ms = (uint64_t)time(NULL) * 1000ULL;
+    snprintf(slot->level, sizeof(slot->level), "%s", lnames[level]);
+    snprintf(slot->code, sizeof(slot->code), "%s", code ? code : "");
+    snprintf(slot->subject, sizeof(slot->subject), "%s", subject ? subject : "");
+    snprintf(slot->detail, sizeof(slot->detail), "%s", detail ? detail : "");
+
+    if (st->srv) {
+        char *notif = NULL;
+        if (asprintf(&notif,
+                     "{\"event\":\"alert.new\",\"level\":\"%s\",\"code\":\"%s\","
+                     "\"subject\":\"%s\",\"detail\":\"%s\"}",
+                     slot->level, slot->code, slot->subject, slot->detail) > 0) {
+            kaal_ipc_server_broadcast(st->srv, notif);
+            free(notif);
+        }
+    }
+}
+
+static void on_platform_event(const kaal_event_t *evt, void *user_data) {
+    struct daemon_ipc_state *st = (struct daemon_ipc_state *)user_data;
+    if (st && st->behavior)
+        kaal_behavior_ingest_event(st->behavior, evt);
+}
+
+static char *ipc_rpc_handler(const char *request_json, void *user_data) {
+    struct daemon_ipc_state *st = (struct daemon_ipc_state *)user_data;
+    kaal_json_t *req = kaal_json_parse(request_json, strlen(request_json));
+    if (!req)
+        return strdup("{\"ok\":false,\"error\":\"invalid_json\"}");
+
+    const char *method = kaal_json_str(req, "method", "");
+    int64_t id = kaal_json_int(req, "id", 1);
+    char *reply = NULL;
+
+    if (!strcmp(method, "status.get")) {
+        kaal_tbw_snapshot_t tbw;
+        kaal_tbw_snapshot(&st->ctx->tbw, &tbw);
+        char *esc_hook = kc_json_escape(st->plat_caps.backend_summary);
+        char *esc_drv = kc_json_escape(tbw.drive_label);
+        char *esc_dev = kc_json_escape(tbw.device_name);
+        if (asprintf(
+                &reply,
+                "{\"id\":%lld,\"ok\":true,\"result\":{\"version\":\"%s\",\"scan_running\":%s,"
+                "\"scan_mode\":\"%s\",\"hooks\":\"%s\",\"privileged\":%s,\"fanotify\":%s,"
+                "\"ebpf\":%s,\"yara_backend\":\"%s\",\"files_scanned\":%llu,\"malware_matches\":%llu,"
+                "\"review_findings\":%llu,\"gaps\":%llu,\"quarantined\":%llu,"
+                "\"quarantine_on_match\":%s,\"last_update_unix\":%llu,\"last_update_status\":\"%s\","
+                "\"tbw\":{\"drive_label\":\"%s\",\"device_name\":\"%s\",\"read_bytes\":%llu,"
+                "\"write_bytes\":%llu,\"estimated_nand_bytes\":%llu,\"tbw_consumed\":%.12f,"
+                "\"rated_tbw_pct\":%.9f}}}",
+                (long long)id, KC_VERSION, st->worker ? "true" : "false", st->active_scan_mode,
+                esc_hook ? esc_hook : "", st->plat_caps.privileged ? "true" : "false",
+                st->plat_caps.fanotify_active ? "true" : "false",
+                st->plat_caps.ebpf_active ? "true" : "false", kaal_yara_backend_name(),
+                (unsigned long long)st->ctx->stats.files,
+                (unsigned long long)st->ctx->stats.malware,
+                (unsigned long long)st->ctx->stats.review, (unsigned long long)st->ctx->stats.gaps,
+                (unsigned long long)st->ctx->stats.quarantined,
+                st->ctx->cfg.quarantine_on_match ? "true" : "false",
+                (unsigned long long)st->last_update_unix, st->last_update_status,
+                esc_drv ? esc_drv : "", esc_dev ? esc_dev : "",
+                (unsigned long long)tbw.read_bytes, (unsigned long long)tbw.write_bytes,
+                (unsigned long long)tbw.estimated_nand_bytes, tbw.tbw_consumed,
+                tbw.rated_tbw_pct) < 0)
+            reply = NULL;
+        free(esc_hook);
+        free(esc_drv);
+        free(esc_dev);
+    } else if (!strcmp(method, "scan.start")) {
+        const char *mode = kaal_json_str(req, "mode", "quick");
+        if (st->worker) {
+            if (asprintf(&reply, "{\"id\":%lld,\"ok\":false,\"error\":\"scan_already_running\"}",
+                         (long long)id) < 0)
+                reply = NULL;
+        } else {
+            st->ctx->cfg.scan_full = !strcmp(mode, "full");
+            st->ctx->cfg.scan_apps = !strcmp(mode, "apps");
+            snprintf(st->active_scan_mode, sizeof(st->active_scan_mode), "%.31s", mode);
+            st->worker = start_worker(st->ctx, &st->worker_fd);
+            if (asprintf(&reply, "{\"id\":%lld,\"ok\":%s,\"mode\":\"%s\"}", (long long)id,
+                         st->worker ? "true" : "false", mode) < 0)
+                reply = NULL;
+        }
+    } else if (!strcmp(method, "scan.cancel")) {
+        if (st->worker)
+            kill(-st->worker, SIGTERM);
+        if (asprintf(&reply, "{\"id\":%lld,\"ok\":true}", (long long)id) < 0)
+            reply = NULL;
+    } else if (!strcmp(method, "alerts.list")) {
+        size_t cap = 4096 + st->alert_count * 1024;
+        char *buf = malloc(cap);
+        if (buf) {
+            size_t pos = (size_t)snprintf(buf, cap, "{\"id\":%lld,\"ok\":true,\"alerts\":[",
+                                          (long long)id);
+            size_t start =
+                st->alert_count < MAX_RING_ALERTS ? 0 : st->alert_head;
+            for (size_t i = 0; i < st->alert_count && pos + 1024 < cap; ++i) {
+                size_t idx = (start + i) % MAX_RING_ALERTS;
+                const struct ipc_alert_item *it = &st->alerts[idx];
+                pos += (size_t)snprintf(
+                    buf + pos, cap - pos,
+                    "%s{\"time_unix_ms\":%llu,\"level\":\"%s\",\"code\":\"%s\","
+                    "\"subject\":\"%s\",\"detail\":\"%s\"}",
+                    i ? "," : "", (unsigned long long)it->time_unix_ms, it->level, it->code,
+                    it->subject, it->detail);
+            }
+            snprintf(buf + pos, cap - pos, "]}");
+            reply = buf;
+        }
+    } else if (!strcmp(method, "quarantine.list")) {
+        kaal_quarantine_entry_t *entries = NULL;
+        size_t cnt = 0;
+        char qerr[256] = {0};
+        (void)kaal_quarantine_list(st->ctx->cfg.state, &entries, &cnt, qerr, sizeof(qerr));
+        size_t cap = 1024 + cnt * 1024;
+        char *buf = malloc(cap);
+        if (buf) {
+            size_t pos = (size_t)snprintf(buf, cap, "{\"id\":%lld,\"ok\":true,\"entries\":[",
+                                          (long long)id);
+            for (size_t i = 0; i < cnt && pos + 1024 < cap; ++i) {
+                char *ep = kc_json_escape(entries[i].original_path);
+                char *er = kc_json_escape(entries[i].rule_name);
+                pos += (size_t)snprintf(
+                    buf + pos, cap - pos,
+                    "%s{\"id\":\"%s\",\"original_path\":\"%s\",\"sha256\":\"%s\","
+                    "\"rule\":\"%s\",\"size_bytes\":%llu}",
+                    i ? "," : "", entries[i].id, ep ? ep : "", entries[i].sha256, er ? er : "",
+                    (unsigned long long)entries[i].size_bytes);
+                free(ep);
+                free(er);
+            }
+            snprintf(buf + pos, cap - pos, "]}");
+            reply = buf;
+        }
+        kaal_quarantine_free_list(entries);
+    } else if (!strcmp(method, "quarantine.restore")) {
+        const char *qid = kaal_json_str(req, "quarantine_id", "");
+        char qerr[256] = {0};
+        bool ok = kaal_quarantine_restore(st->ctx->cfg.state, qid, NULL, &st->ctx->tbw, qerr,
+                                          sizeof(qerr));
+        if (asprintf(&reply, "{\"id\":%lld,\"ok\":%s,\"error\":\"%s\"}", (long long)id,
+                     ok ? "true" : "false", ok ? "" : qerr) < 0)
+            reply = NULL;
+    } else if (!strcmp(method, "quarantine.delete")) {
+        const char *qid = kaal_json_str(req, "quarantine_id", "");
+        char qerr[256] = {0};
+        bool ok = kaal_quarantine_delete(st->ctx->cfg.state, qid, qerr, sizeof(qerr));
+        if (asprintf(&reply, "{\"id\":%lld,\"ok\":%s,\"error\":\"%s\"}", (long long)id,
+                     ok ? "true" : "false", ok ? "" : qerr) < 0)
+            reply = NULL;
+    } else if (!strcmp(method, "updater.run")) {
+        kaal_updater_cfg_t ucfg;
+        kaal_updater_default_cfg(&ucfg, st->ctx->cfg.state);
+        kaal_updater_result_t ures;
+        bool ok = kaal_updater_run_once(st->ctx, &ucfg, &st->ctx->tbw, &ures);
+        st->last_update_unix = ures.timestamp_unix;
+        snprintf(st->last_update_status, sizeof(st->last_update_status), "%.63s",
+                 ok ? "verified" : ures.last_error);
+        if (asprintf(&reply, "{\"id\":%lld,\"ok\":%s,\"status\":\"%s\"}", (long long)id,
+                     ok ? "true" : "false", st->last_update_status) < 0)
+            reply = NULL;
+    } else if (!strcmp(method, "config.set")) {
+        if (kaal_json_get(req, "quarantine_on_match"))
+            st->ctx->cfg.quarantine_on_match = kaal_json_bool(req, "quarantine_on_match", false);
+        if (kaal_json_get(req, "update_interval"))
+            st->ctx->cfg.update_interval =
+                (unsigned)kaal_json_int(req, "update_interval", st->ctx->cfg.update_interval);
+        if (asprintf(&reply, "{\"id\":%lld,\"ok\":true}", (long long)id) < 0)
+            reply = NULL;
+    } else {
+        if (asprintf(&reply, "{\"id\":%lld,\"ok\":false,\"error\":\"unknown_method\"}",
+                     (long long)id) < 0)
+            reply = NULL;
+    }
+
+    kaal_json_free(req);
+    return reply ? reply : strdup("{\"ok\":false,\"error\":\"oom\"}");
+}
+
+static int handle_quarantine_cli(struct kc_config *cfg) {
+    kaal_tbw_tracker_t tbw;
+    kaal_tbw_init(&tbw, cfg->state, cfg->state, cfg->ssd_rated_tbw_tb, cfg->ssd_session_budget_mb);
+    char err[256] = {0};
+    if (cfg->quarantine_list) {
+        kaal_quarantine_entry_t *entries = NULL;
+        size_t cnt = 0;
+        if (kaal_quarantine_list(cfg->state, &entries, &cnt, err, sizeof(err)) < 0) {
+            fprintf(stderr, "kaalclamav: quarantine list failed: %s\n", err);
+            return 2;
+        }
+        printf("Quarantined items (%zu):\n", cnt);
+        for (size_t i = 0; i < cnt; ++i) {
+            printf("  %s | %s | sha256=%s | rule=%s | bytes=%llu\n", entries[i].id,
+                   entries[i].original_path, entries[i].sha256, entries[i].rule_name,
+                   (unsigned long long)entries[i].size_bytes);
+        }
+        kaal_quarantine_free_list(entries);
+        return 0;
+    }
+    if (cfg->quarantine_restore_id) {
+        if (!kaal_quarantine_restore(cfg->state, cfg->quarantine_restore_id,
+                                     cfg->quarantine_restore_to, &tbw, err, sizeof(err))) {
+            fprintf(stderr, "kaalclamav: restore failed: %s\n", err);
+            return 2;
+        }
+        printf("Restored quarantine entry %s\n", cfg->quarantine_restore_id);
+        return 0;
+    }
+    if (cfg->quarantine_delete_id) {
+        if (!kaal_quarantine_delete(cfg->state, cfg->quarantine_delete_id, err, sizeof(err))) {
+            fprintf(stderr, "kaalclamav: delete failed: %s\n", err);
+            return 2;
+        }
+        printf("Deleted quarantine entry %s\n", cfg->quarantine_delete_id);
+        return 0;
+    }
+    return 0;
+}
+
 int main(int argc, char **argv) {
     umask(0077);
     struct kc_context *c = calloc(1, sizeof(*c));
@@ -421,31 +802,60 @@ int main(int argc, char **argv) {
         free(c);
         return parsed > 0 ? 0 : 2;
     }
+    if (c->cfg.quarantine_list || c->cfg.quarantine_restore_id || c->cfg.quarantine_delete_id) {
+        int qr = handle_quarantine_cli(&c->cfg);
+        free(c);
+        return qr;
+    }
     if (kc_report_open(c) < 0) {
-        fprintf(stderr, "KaalClam: cannot create new report %s: %s\n", c->cfg.report,
+        fprintf(stderr, "kaalclamav: cannot create new report %s: %s\n", c->cfg.report,
                 strerror(errno));
         free(c);
         return 2;
     }
     if (!kc_patterns_init(&c->matcher) || !kc_map_init(&c->reported, 512)) {
-        fprintf(stderr, "KaalClam: allocation failure.\n");
+        fprintf(stderr, "kaalclamav: allocation failure.\n");
         close(c->report_fd);
         kc_ac_destroy(&c->matcher);
         free(c);
         return 2;
     }
+
+    kaal_tbw_init(&c->tbw, c->cfg.scan_path_count ? c->cfg.scan_paths[0] : "/", c->cfg.state,
+                  c->cfg.ssd_rated_tbw_tb, c->cfg.ssd_session_budget_mb);
+
+    struct daemon_ipc_state *ipc_state = calloc(1, sizeof(*ipc_state));
+    if (ipc_state) {
+        ipc_state->ctx = c;
+        ipc_state->worker_fd = -1;
+        snprintf(ipc_state->active_scan_mode, sizeof(ipc_state->active_scan_mode), "%s",
+                 c->cfg.scan_full ? "full" : c->cfg.scan_apps ? "apps" : "quick");
+        snprintf(ipc_state->last_update_status, sizeof(ipc_state->last_update_status), "ready");
+        c->emit_hook = on_emit_ring;
+        c->emit_hook_ctx = ipc_state;
+        kaal_ioc_init(&ipc_state->iocs);
+        char ierr[256];
+        if (access("rules/default_iocs.ndjson", R_OK) == 0)
+            (void)kaal_ioc_load_ndjson(&ipc_state->iocs, "rules/default_iocs.ndjson", ierr,
+                                       sizeof(ierr));
+        ipc_state->behavior = kaal_behavior_create(c, &ipc_state->iocs);
+        (void)kaal_plat_init(c, &ipc_state->plat_caps);
+    }
+
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
     sa.sa_handler = stop_handler;
     sigemptyset(&sa.sa_mask);
     sigaction(SIGINT, &sa, NULL);
     sigaction(SIGTERM, &sa, NULL);
-    printf("KaalClam %s\nReport: %s\n", KC_VERSION, c->cfg.report);
+    printf("KAALCLAMAV %s\nReport: %s\n", KC_VERSION, c->cfg.report);
     fflush(stdout);
-    kc_emit(c, KC_INFO, "run.started", "KaalClam",
-            "version=%s hands_off_assumed=%d duration_seconds=%u watch=%d; findings are "
-            "evidence/heuristics, not exhaustive kernel integrity proof.",
-            KC_VERSION, c->cfg.hands_off, c->cfg.duration, c->cfg.watch);
+    kc_emit(c, KC_INFO, "run.started", "KAALCLAMAV",
+            "version=%s hands_off_assumed=%d duration_seconds=%u watch=%d scan_full=%d "
+            "scan_apps=%d yara=%s",
+            KC_VERSION, c->cfg.hands_off, c->cfg.duration, c->cfg.watch, c->cfg.scan_full,
+            c->cfg.scan_apps, kaal_yara_backend_name());
+
     int result = 0;
     char default_paths[24][PATH_MAX];
     pid_t worker = 0;
@@ -456,20 +866,45 @@ int main(int argc, char **argv) {
     }
     if (!c->cfg.scan_path_count)
         default_scope(&c->cfg, default_paths);
-    kc_audit_environment(c);
+    kaal_plat_audit_environment(c);
     if (!c->cfg.update_only) {
-        kc_audit_processes(c);
-        kc_audit_kernel(c);
-        kc_audit_persistence(c);
-        kc_journal_scan(c);
+        kaal_plat_audit_processes(c);
+        kaal_plat_audit_kernel(c);
+        kaal_plat_audit_persistence(c);
+        kaal_plat_audit_logs(c);
+        if (ipc_state && ipc_state->behavior)
+            kaal_behavior_scan_agentic_harnesses(ipc_state->behavior, c->cfg.home);
     }
-    if (c->cfg.signatures && !kc_stop)
+    if (c->cfg.signatures && !kc_stop) {
         worker = start_worker(c, &workerfd);
-    else if (!c->cfg.signatures)
+        if (ipc_state) {
+            ipc_state->worker = worker;
+            ipc_state->worker_fd = workerfd;
+        }
+    } else if (!c->cfg.signatures) {
         kc_emit(c, KC_GAP, "av.not_requested", "signature scan",
                 "Signature scanning and refresh explicitly disabled; only input/kernel/process "
                 "heuristics were requested.");
-    struct kc_input *input = c->cfg.update_only ? NULL : kc_input_open(c);
+    }
+
+    if (c->cfg.watch && ipc_state) {
+        const char *watch_paths[] = {"/tmp", "/dev/shm", "/usr/local/bin", c->cfg.home};
+        (void)kaal_plat_watch_start(c, watch_paths, 4, on_platform_event, ipc_state,
+                                    &ipc_state->plat_caps);
+        kc_emit(c, KC_INFO, "watch.platform_hooks", "platform", "%s",
+                ipc_state->plat_caps.backend_summary);
+    }
+    if (c->cfg.daemon_ipc && ipc_state) {
+        ipc_state->srv =
+            kaal_ipc_server_start(c->cfg.ipc_endpoint, ipc_rpc_handler, ipc_state);
+        if (ipc_state->srv)
+            kc_emit(c, KC_INFO, "ipc.listening", c->cfg.ipc_endpoint,
+                    "Local JSON-RPC IPC server ready for UI connections.");
+    }
+
+    struct kc_input *input = (c->cfg.update_only || c->cfg.scan_full || c->cfg.scan_apps)
+                                 ? NULL
+                                 : kc_input_open(c);
     uint64_t start = kc_mono_ms(), deadline = start + (uint64_t)c->cfg.duration * 1000,
              next_audit = start + (uint64_t)c->cfg.interval * 1000,
              next_refresh = start + (uint64_t)c->cfg.update_interval * 1000;
@@ -480,7 +915,19 @@ int main(int argc, char **argv) {
         input = NULL;
     }
     while (!kc_stop) {
-        (void)reap_worker(c, &worker, &workerfd);
+        if (ipc_state && ipc_state->worker && !worker) {
+            worker = ipc_state->worker;
+            workerfd = ipc_state->worker_fd;
+        }
+        if (reap_worker(c, &worker, &workerfd) && ipc_state) {
+            ipc_state->worker = 0;
+            ipc_state->worker_fd = -1;
+        }
+        if (c->cfg.watch)
+            (void)kaal_plat_watch_poll(20);
+        if (ipc_state && ipc_state->srv)
+            kaal_ipc_server_poll(ipc_state->srv, 20);
+
         uint64_t now = kc_mono_ms();
         if (observing && !c->cfg.watch && now >= deadline) {
             observing = false;
@@ -493,29 +940,35 @@ int main(int argc, char **argv) {
         if (!observing && !worker)
             break;
         if (observing && now >= next_audit) {
-            kc_audit_processes(c);
+            kaal_plat_audit_processes(c);
             if (++rounds % 5 == 0) {
-                kc_audit_kernel(c);
-                kc_audit_persistence(c);
-                kc_journal_scan(c);
+                kaal_plat_audit_kernel(c);
+                kaal_plat_audit_persistence(c);
+                kaal_plat_audit_logs(c);
             }
             next_audit = kc_mono_ms() + (uint64_t)c->cfg.interval * 1000;
         }
         if (c->cfg.watch && c->cfg.signatures && !worker && now >= next_refresh) {
             worker = start_worker(c, &workerfd);
+            if (ipc_state) {
+                ipc_state->worker = worker;
+                ipc_state->worker_fd = workerfd;
+            }
             next_refresh = now + (uint64_t)c->cfg.update_interval * 1000;
         }
         if (input)
-            kc_input_tick(input, 100);
+            kc_input_tick(input, 80);
         else {
-            struct timespec pause = {0, 100000000};
+            struct timespec pause = {0, 80000000};
             nanosleep(&pause, NULL);
         }
     }
     if (input)
         kc_input_close(input);
+    if (c->cfg.watch)
+        kaal_plat_watch_stop();
     if (kc_stop)
-        kc_emit(c, KC_GAP, "run.interrupted", "KaalClam",
+        kc_emit(c, KC_GAP, "run.interrupted", "kaalclamav",
                 "Run interrupted or stopped after an error/limit; coverage is incomplete.");
     if (worker) {
         kill(-worker, SIGTERM);
@@ -537,28 +990,50 @@ int main(int argc, char **argv) {
                 "Observation stopped before signature worker completed.");
     }
     if (!c->cfg.update_only)
-        kc_journal_scan(c);
-finish:
+        kaal_plat_audit_logs(c);
+finish: {
+    kaal_tbw_snapshot_t tbw;
+    kaal_tbw_snapshot(&c->tbw, &tbw);
+    kc_emit(c, KC_INFO, "tbw.summary", tbw.device_name,
+            "drive_type=%s read_bytes=%llu write_bytes=%llu estimated_nand_bytes=%llu "
+            "tbw_consumed=%.12f rated_tbw_pct=%.9f zero_wear_read_only=%d",
+            tbw.drive_label, (unsigned long long)tbw.read_bytes,
+            (unsigned long long)tbw.write_bytes, (unsigned long long)tbw.estimated_nand_bytes,
+            tbw.tbw_consumed, tbw.rated_tbw_pct, tbw.zero_wear_read_only);
     kc_emit(
-        c, KC_INFO, "run.summary", "KaalClam",
+        c, KC_INFO, "run.summary", "KAALCLAMAV",
         "signature_matches=%llu review_findings=%llu unavailable_findings=%llu scanned_files=%llu "
-        "scan_limit_alerts=%llu. No proof of absence of malware is implied. Rootkits can falsify "
-        "procfs/sysfs/journals; trusted offline comparison is needed for stronger assurance.",
+        "scan_limit_alerts=%llu quarantined=%llu.",
         (unsigned long long)c->stats.malware, (unsigned long long)c->stats.review,
         (unsigned long long)c->stats.gaps, (unsigned long long)c->stats.files,
-        (unsigned long long)c->stats.limits);
+        (unsigned long long)c->stats.limits, (unsigned long long)c->stats.quarantined);
     printf("Signature matches: %llu | review findings: %llu | unavailable/limited checks: "
-           "%llu\nScanned files: %llu | scan-limit alerts: %llu\n",
+           "%llu\nScanned files: %llu | scan-limit alerts: %llu | quarantined: %llu\n"
+           "SSD TBW impact (%s %s): read=%.2f MiB (0 TBW wear) | write=%.3f MiB "
+           "(estimated NAND=%.3f MiB, %.9f TBW, %.7f%% of rated TBW)\n",
            (unsigned long long)c->stats.malware, (unsigned long long)c->stats.review,
            (unsigned long long)c->stats.gaps, (unsigned long long)c->stats.files,
-           (unsigned long long)c->stats.limits);
+           (unsigned long long)c->stats.limits, (unsigned long long)c->stats.quarantined,
+           tbw.drive_label, tbw.device_name, (double)tbw.read_bytes / (1024.0 * 1024.0),
+           (double)tbw.write_bytes / (1024.0 * 1024.0),
+           (double)tbw.estimated_nand_bytes / (1024.0 * 1024.0), tbw.tbw_consumed,
+           tbw.rated_tbw_pct);
+}
     result = c->stats.alerts                                                                 ? 1
              : result == 2 || c->stats.gaps || c->report_full || c->report_failed || kc_stop ? 2
              : result == 3 || c->stats.review                                                ? 3
                                                                                              : 0;
     if (fsync(c->report_fd) < 0) {
-        fprintf(stderr, "KaalClam: report sync failed: %s\n", strerror(errno));
+        fprintf(stderr, "kaalclamav: report sync failed: %s\n", strerror(errno));
         result = 2;
+    }
+    if (ipc_state) {
+        if (ipc_state->srv)
+            kaal_ipc_server_stop(ipc_state->srv);
+        kaal_behavior_destroy(ipc_state->behavior);
+        kaal_ioc_destroy(&ipc_state->iocs);
+        kaal_plat_shutdown();
+        free(ipc_state);
     }
     close(c->report_fd);
     kc_map_destroy(&c->reported);

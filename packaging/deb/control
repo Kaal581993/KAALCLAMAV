@@ -1,0 +1,15 @@
+Source: kaalclamav
+Section: utils
+Priority: optional
+Maintainer: KAALCLAMAV Project <security@kaalclamav.org>
+Build-Depends: cmake, ninja-build, pkg-config, clang, libclamav-dev, libssl-dev, libcurl4-openssl-dev, libsystemd-dev, libinput-dev, libudev-dev, libbpf-dev, libelf-dev, libyara-dev, qt6-base-dev
+Standards-Version: 4.6.2
+Homepage: https://github.com/Kaal581993/KAALCLAMAV
+
+Package: kaalclamav
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}, clamav-freshclam
+Description: Cross-platform C17 antivirus, eBPF monitor & agentic threat suite
+ KAALCLAMAV combines ClamAV, YARA, eBPF/fanotify kernel monitoring,
+ AI agentic harness & spyware detection, installed app scanning,
+ and SSD TBW consumption telemetry with a decoupled Qt6 UI.
