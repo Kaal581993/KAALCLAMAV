@@ -145,9 +145,22 @@ endif()
 # Optional eBPF CO-RE bytecode compilation with clang
 find_program(CLANG_BPF_BIN clang)
 if(UNIX AND NOT APPLE AND KAAL_ENABLE_EBPF AND CLANG_BPF_BIN AND LIBBPF_FOUND)
+    set(KAAL_BPF_FLAGS -O2 -g -target bpf)
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
+        list(APPEND KAAL_BPF_FLAGS -D__TARGET_ARCH_arm64)
+    else()
+        list(APPEND KAAL_BPF_FLAGS -D__TARGET_ARCH_x86)
+    endif()
+    if(CMAKE_LIBRARY_ARCHITECTURE AND EXISTS "/usr/include/${CMAKE_LIBRARY_ARCHITECTURE}")
+        list(APPEND KAAL_BPF_FLAGS "-I/usr/include/${CMAKE_LIBRARY_ARCHITECTURE}")
+    elseif(EXISTS "/usr/include/x86_64-linux-gnu")
+        list(APPEND KAAL_BPF_FLAGS "-I/usr/include/x86_64-linux-gnu")
+    elseif(EXISTS "/usr/include/aarch64-linux-gnu")
+        list(APPEND KAAL_BPF_FLAGS "-I/usr/include/aarch64-linux-gnu")
+    endif()
     add_custom_command(
         OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/kaal_trace.bpf.o
-        COMMAND ${CLANG_BPF_BIN} -O2 -g -target bpf -D__TARGET_ARCH_x86
+        COMMAND ${CLANG_BPF_BIN} ${KAAL_BPF_FLAGS}
                 -c ${CMAKE_CURRENT_SOURCE_DIR}/src/bpf/kaal_trace.bpf.c
                 -o ${CMAKE_CURRENT_BINARY_DIR}/kaal_trace.bpf.o
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/bpf/kaal_trace.bpf.c
