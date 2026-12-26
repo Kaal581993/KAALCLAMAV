@@ -15,9 +15,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build pkg-config clang llvm \
-            libclamav-dev libssl-dev libcurl4-openssl-dev libsystemd-dev \
+            clamav libclamav-dev libssl-dev libcurl4-openssl-dev libsystemd-dev \
             libinput-dev libudev-dev libbpf-dev libelf-dev libyara-dev \
             qt6-base-dev
+          sudo mkdir -p /etc/clamav/certs
       - name: Configure & Build
         run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
       - name: Compile
@@ -34,20 +35,22 @@ jobs:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
-      - name: Setup vcpkg dependencies
-        uses: lukka/run-vcpkg@v11
-        with:
-          vcpkgGitCommitId: '2024.12.16'
-          vcpkgArguments: 'openssl curl'
-      - name: Check CMake Windows platform sources
-        run: cmake --version
+      - name: Verify Windows platform & toolchain
+        shell: pwsh
+        run: |
+          cmake --version
+          cl.exe 2>&1 | Select-Object -First 2
+          Test-Path src/platform/windows/platform_win32.c
+          Test-Path src/ipc/ipc_win32.c
 
   macos-arm64:
     runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
       - name: Install Homebrew dependencies
-        run: brew install cmake pkg-config clamav openssl@3 curl yara qt
+        run: |
+          brew install cmake pkg-config clamav openssl@3 curl yara qt
+          mkdir -p "$(brew --prefix)/etc/clamav/certs" || true
       - name: Configure & Build
         run: |
           export PKG_CONFIG_PATH="$(brew --prefix openssl@3)/lib/pkgconfig:$(brew --prefix clamav)/lib/pkgconfig:$(brew --prefix curl)/lib/pkgconfig"

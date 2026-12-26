@@ -23,9 +23,10 @@ jobs:
       - name: Install build & packaging deps
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build pkg-config clang libclamav-dev \
+          sudo apt-get install -y cmake ninja-build pkg-config clang clamav libclamav-dev \
             libssl-dev libcurl4-openssl-dev libsystemd-dev libinput-dev libudev-dev \
             libbpf-dev libelf-dev libyara-dev qt6-base-dev rpm dpkg-dev
+          sudo mkdir -p /etc/clamav/certs
       - name: Build & Package DEB/RPM/TGZ
         run: |
           cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -35,14 +36,19 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: linux-${{ matrix.arch }}
-          path: build/*.{deb,rpm,tar.gz}
+          path: |
+            build/*.deb
+            build/*.rpm
+            build/*.tar.gz
 
   build-macos:
     runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
       - name: Install Homebrew deps
-        run: brew install cmake pkg-config clamav openssl@3 curl yara qt
+        run: |
+          brew install cmake pkg-config clamav openssl@3 curl yara qt
+          mkdir -p "$(brew --prefix)/etc/clamav/certs" || true
       - name: Build & Archive
         run: |
           export PKG_CONFIG_PATH="$(brew --prefix openssl@3)/lib/pkgconfig:$(brew --prefix clamav)/lib/pkgconfig:$(brew --prefix curl)/lib/pkgconfig"
@@ -68,7 +74,7 @@ jobs:
           mkdir -p release-assets
           find dist -type f -exec cp {} release-assets/ \;
           (cd release-assets && sha256sum * > SHA256SUMS.txt)
-          curl -sSfL https://raw.githubusercontent.com/anchore/syft/main/install.sh | sh -s -- -b /usr/local/bin
+          curl -sSfL https://raw.githubusercontent.com/anchore/syft/main/install.sh | sudo sh -s -- -b /usr/local/bin
           syft dir:. -o spdx-json=release-assets/kaalclamav-${{ github.ref_name }}.spdx.json
           syft dir:. -o cyclonedx-json=release-assets/kaalclamav-${{ github.ref_name }}.cdx.json
       - name: Create GitHub Release
