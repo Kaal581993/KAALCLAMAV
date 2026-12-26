@@ -11,11 +11,10 @@ class Kaalclamav < Formula
   depends_on "curl"
   depends_on "openssl@3"
   depends_on "yara"
-  depends_on "qt"
 
   def install
     system "cmake", "-S", ".", "-B", "build",
-           "-DCMAKE_PREFIX_PATH=#{Formula["qt"].opt_prefix}",
+           "-DKAAL_ENABLE_UI=OFF",
            *std_cmake_args
     system "cmake", "--build", "build"
     system "cmake", "--install", "build"

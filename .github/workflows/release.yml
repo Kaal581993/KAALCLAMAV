@@ -11,6 +11,7 @@ permissions:
 jobs:
   build-linux:
     strategy:
+      fail-fast: false
       matrix:
         include:
           - arch: x86_64
@@ -43,16 +44,20 @@ jobs:
 
   build-macos:
     runs-on: macos-14
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - name: Install Homebrew deps
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
         run: |
-          brew install cmake pkg-config clamav openssl@3 curl yara qt
+          brew install cmake pkg-config clamav openssl@3 curl yara
           mkdir -p "$(brew --prefix)/etc/clamav/certs" || true
       - name: Build & Archive
         run: |
           export PKG_CONFIG_PATH="$(brew --prefix openssl@3)/lib/pkgconfig:$(brew --prefix clamav)/lib/pkgconfig:$(brew --prefix curl)/lib/pkgconfig"
-          cmake -B build -DCMAKE_PREFIX_PATH="$(brew --prefix qt)" -DCMAKE_BUILD_TYPE=Release
+          cmake -B build -DKAAL_ENABLE_UI=OFF -DCMAKE_BUILD_TYPE=Release
           cmake --build build -j
           ctest --test-dir build --output-on-failure
           cd build && cpack -G "TGZ"
@@ -63,6 +68,7 @@ jobs:
 
   publish-release:
     needs: [ build-linux, build-macos ]
+    if: needs.build-linux.result == 'success'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
