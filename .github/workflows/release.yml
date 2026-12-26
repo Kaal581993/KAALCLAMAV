@@ -43,7 +43,7 @@ jobs:
             build/*.tar.gz
 
   build-macos:
-    runs-on: macos-14
+    runs-on: macos-latest
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4
@@ -68,7 +68,7 @@ jobs:
 
   publish-release:
     needs: [ build-linux, build-macos ]
-    if: needs.build-linux.result == 'success'
+    if: ${{ always() && needs.build-linux.result == 'success' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
