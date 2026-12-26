@@ -21,6 +21,93 @@ struct kaal_yara_engine {
 const char *kaal_yara_backend_name(void) {
     return "libyara";
 }
+
+kaal_yara_engine_t *kaal_yara_create(void) {
+    if (yr_initialize() != ERROR_SUCCESS)
+        return NULL;
+    kaal_yara_engine_t *eng = calloc(1, sizeof(*eng));
+    if (!eng) {
+        yr_finalize();
+        return NULL;
+    }
+    if (yr_compiler_create(&eng->compiler) != ERROR_SUCCESS) {
+        free(eng);
+        yr_finalize();
+        return NULL;
+    }
+    return eng;
+}
+
+void kaal_yara_destroy(kaal_yara_engine_t *eng) {
+    if (!eng)
+        return;
+    if (eng->rules)
+        yr_rules_destroy(eng->rules);
+    if (eng->compiler)
+        yr_compiler_destroy(eng->compiler);
+    free(eng);
+    yr_finalize();
+}
+
+bool kaal_yara_load_file(kaal_yara_engine_t *eng, const char *file_path, unsigned *loaded_rules,
+                         char *err, size_t err_sz) {
+    if (!eng || !eng->compiler || !file_path)
+        return false;
+    FILE *fp = fopen(file_path, "r");
+    if (!fp) {
+        snprintf(err, err_sz, "%s", strerror(errno));
+        return false;
+    }
+    int errs = yr_compiler_add_file(eng->compiler, fp, NULL, file_path);
+    fclose(fp);
+    if (errs != 0) {
+        snprintf(err, err_sz, "YARA compile errors (%d) in %s", errs, file_path);
+        return false;
+    }
+    if (eng->rules) {
+        yr_rules_destroy(eng->rules);
+        eng->rules = NULL;
+    }
+    if (yr_compiler_get_rules(eng->compiler, &eng->rules) != ERROR_SUCCESS) {
+        snprintf(err, err_sz, "yr_compiler_get_rules failed");
+        return false;
+    }
+    ++eng->rule_count;
+    if (loaded_rules)
+        *loaded_rules += 1;
+    return true;
+}
+
+struct yr_cb_ctx {
+    const char *subject;
+    struct kc_context *ctx;
+    int matches;
+};
+
+static int kaal_yr_callback(YR_SCAN_CONTEXT *context, int message, void *message_data,
+                            void *user_data) {
+    (void)context;
+    if (message == CALLBACK_MSG_RULE_MATCHING && message_data && user_data) {
+        struct yr_cb_ctx *c = (struct yr_cb_ctx *)user_data;
+        const YR_RULE *rule = (const YR_RULE *)message_data;
+        ++c->matches;
+        if (c->ctx) {
+            ++c->ctx->stats.malware;
+            kc_emit(c->ctx, KC_ALERT, "yara.rule_match", c->subject ? c->subject : "buffer",
+                    "rule=%s backend=libyara", rule->identifier ? rule->identifier : "unknown");
+        }
+    }
+    return CALLBACK_CONTINUE;
+}
+
+int kaal_yara_scan_buffer(const kaal_yara_engine_t *eng, const void *buf, size_t len,
+                          const char *subject, struct kc_context *ctx) {
+    if (!eng || !eng->rules || !buf || !len)
+        return 0;
+    struct yr_cb_ctx cb = {.subject = subject, .ctx = ctx, .matches = 0};
+    (void)yr_rules_scan_mem(eng->rules, (const uint8_t *)buf, len, 0, kaal_yr_callback, &cb, 0);
+    return cb.matches;
+}
 #elif defined(KAAL_HAVE_YARA_X)
 #include <yara_x.h>
 struct kaal_yara_engine {
