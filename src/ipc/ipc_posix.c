@@ -60,7 +60,13 @@ kaal_ipc_server_t *kaal_ipc_server_start(const char *endpoint, kaal_ipc_handler_
         (void)mkdir(dir, 0755);
     }
 
+#ifdef SOCK_CLOEXEC
     int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+#else
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd >= 0)
+        (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
+#endif
     if (fd < 0) {
         free(srv);
         return NULL;
@@ -186,7 +192,13 @@ void kaal_ipc_server_stop(kaal_ipc_server_t *srv) {
 char *kaal_ipc_call(const char *endpoint, const char *request_json, int timeout_ms) {
     if (!endpoint || !request_json)
         return NULL;
+#ifdef SOCK_CLOEXEC
     int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+#else
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd >= 0)
+        (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
+#endif
     if (fd < 0)
         return NULL;
     struct sockaddr_un addr;
