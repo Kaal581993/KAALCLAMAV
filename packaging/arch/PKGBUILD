@@ -11,7 +11,7 @@ makedepends=('cmake' 'ninja' 'clang' 'pkgconf')
 provides=('kaalclam')
 conflicts=('kaalclam')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('dcb20ca356defe6fbe069165f94ddd3c2f2f748a0020f11faf49c794ff4213c0')
 
 build() {
   cmake -B build -S "KAALCLAMAV-$pkgver" -G Ninja \
