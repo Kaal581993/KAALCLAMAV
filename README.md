@@ -43,7 +43,7 @@ flowchart TB
     SCAN --> TBW["SSD TBW Wear Meter"]
     CLI --> PAL["kaal_platform.h Abstraction"]
     PAL --> LIN["Linux: fanotify/inotify, /proc, CO-RE eBPF, evdev/libinput"]
-    PAL --> WIN["Windows: Toolhelp32, Registry, ETW Adapter"]
+    PAL --> WIN["Windows: Toolhelp32, Registry, FindFirstChangeNotificationW"]
     PAL --> MAC["macOS: libproc, LaunchAgent/Daemon, FSEvents"]
 ```
 
@@ -51,30 +51,21 @@ flowchart TB
 
 ## One-Line Installation
 
-### Linux
+### macOS (Homebrew Tap — live)
 ```sh
-# Arch Linux (AUR / PKGBUILD)
-yay -S kaalclamav
+brew install Kaal581993/tap/kaalclamav
+```
 
-# Debian / Ubuntu (.deb)
-curl -fsSL https://github.com/Kaal581993/KAALCLAMAV/releases/latest/download/kaalclamav_0.2.0_amd64.deb -o kaalclamav.deb && sudo apt install ./kaalclamav.deb
-
-# Fedora / RHEL (.rpm)
-sudo dnf install https://github.com/Kaal581993/KAALCLAMAV/releases/latest/download/kaalclamav-0.2.0-1.x86_64.rpm
+### Linux (GitHub Releases / Nix / Source)
+```sh
+# Debian / Ubuntu (.deb from GitHub Releases)
+curl -fsSL https://github.com/Kaal581993/KAALCLAMAV/releases/latest/download/kaalclamav-0.2.0-Linux.deb -o kaalclamav.deb && sudo apt install ./kaalclamav.deb
 
 # Nix Flake
 nix run github:Kaal581993/KAALCLAMAV
 ```
 
-### Windows & macOS
-```powershell
-# Windows (WinGet)
-winget install Kaal581993.KAALCLAMAV
-```
-```sh
-# macOS (Homebrew)
-brew install Kaal581993/tap/kaalclamav
-```
+*(Arch Linux `packaging/arch/PKGBUILD` and Fedora `packaging/rpm/kaalclamav.spec` are included in the repository; AUR and WinGet submissions are not yet published.)*
 
 ### Build from Source (Linux / macOS / Windows)
 
@@ -99,12 +90,12 @@ Launch the daemon and decoupled Qt6 UI:
 
 ### 1. Cross-Platform Kernel & Behavioral Monitoring (`kaal_platform.h`)
 - **Linux**: `fanotify` mount-wide exec/write monitoring (with unprivileged `inotify` fallback), `/proc` hidden-PID cross-view checks (`readdir` vs `getpgid`/`stat`), `memfd:` / deleted-binary execution, `RWX` anonymous mappings, `LD_PRELOAD`/`LD_AUDIT` inspection, and optional CO-RE eBPF probes (`execve`, `execveat`, `ptrace`, `init_module`, `finit_module`, `connect`) in [src/bpf/kaal_trace.bpf.c](src/bpf/kaal_trace.bpf.c).
-- **Windows**: Win32 `Toolhelp32` process enumeration, Registry persistence checks (`Run`, `RunOnce`, `IFEO`), `EnumDeviceDrivers`, and ETW-ready event adapter in [src/platform/windows/platform_win32.c](src/platform/windows/platform_win32.c).
-- **macOS**: `libproc` process inspection, `LaunchAgent`/`LaunchDaemon` plist & `DYLD_INSERT_LIBRARIES` audits, and `FSEvents` adapter in [src/platform/macos/platform_macos.c](src/platform/macos/platform_macos.c).
+- **Windows**: Win32 `Toolhelp32` process enumeration, Registry persistence checks (`Run`, `RunOnce`, `IFEO`), `EnumDeviceDrivers`, and `FindFirstChangeNotificationW` directory watch in [src/platform/windows/platform_win32.c](src/platform/windows/platform_win32.c). (ETW tracing, Event Log reading, and hidden-PID cross-checks are not yet implemented and emit `KC_GAP` honestly.)
+- **macOS**: `libproc` process inspection, `LaunchAgent`/`LaunchDaemon` plist & `DYLD_INSERT_LIBRARIES` audits, and real `CoreServices` **FSEvents** stream watcher in [src/platform/macos/platform_macos.c](src/platform/macos/platform_macos.c). (`os_log` unified log reading and Apple-entitled `EndpointSecurity` are not enabled and emit `KC_GAP` honestly.)
 
 ### 2. Active Malware, Spyware & AI Agentic Protection (`kaal-updater`)
-- **Signed Updater ([src/updater/updater_core.c](src/updater/updater_core.c))**: Fetches YARA rules, NDJSON IOC feeds, and custom HTTPS CVD mirrors via `libcurl` + TLS 1.2/1.3, validates **Ed25519** manifest signatures and **SHA-256** checksums, test-compiles staged rules, and performs atomic directory swaps with automatic rollback (delegating official `database.clamav.net` pulls to `freshclam`).
-- **AI Agentic & Harness Shield ([rules/agentic_threats.yar](rules/agentic_threats.yar), [src/rules/behavior_engine.c](src/rules/behavior_engine.c))**: Protects MCP server configs (`.cursor/mcp.json`, `claude_desktop_config.json`, `.gemini/`), detects prompt-injection shell droppers, runaway shell-spawning loops, SSH/browser/cloud credential harvesting, and fixed-interval C2 beaconing.
+- **Signed Updater ([src/updater/updater_core.c](src/updater/updater_core.c))**: Official ClamAV `.cvd`/`.cld` databases update via `freshclam` (auto-discovered across `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`, `PATH`, or `KAAL_FRESHCLAM_PATH`). Custom HTTPS YARA/NDJSON feeds require explicit `--manifest-url URL` and `--pubkey HEX` (no placeholder signing key is bundled) and perform Ed25519 + SHA-256 verification with atomic swap/rollback.
+- **AI Agentic & Harness Shield ([rules/agentic_threats.yar](rules/agentic_threats.yar), [src/rules/behavior_engine.c](src/rules/behavior_engine.c))**: Parses `mcpServers` JSON structurally (avoiding false positives on benign MCP servers containing `"mcp-server"`) across Linux XDG paths, macOS `~/Library/Application Support/Claude/claude_desktop_config.json`, Cursor, VS Code, and Windows AppData—flagging temp-dir executables, remote-fetch pipes, `LD_PRELOAD`/`DYLD_INSERT_LIBRARIES` injection, credential-path args, and prompt-injection markers.
 - **Spyware & Exfiltration Rules ([rules/spyware_exfil.yar](rules/spyware_exfil.yar), [rules/default_iocs.ndjson](rules/default_iocs.ndjson))**: Detects raw `/dev/uinput`/`evdev`/hook keylogging, unauthorized audio/screen capture (`pw-record`, `parecord`), archive-and-exfil staging, and country-agnostic APT/commercial spyware IOCs.
 
 ### 3. Full System Scan, Installed App Scan & Quarantine

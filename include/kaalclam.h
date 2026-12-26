@@ -100,7 +100,16 @@ struct kc_context {
     void *emit_hook_ctx;
 };
 
+#if defined(__APPLE__)
+#define KC_ST_MTIM(st) ((st).st_mtimespec)
+#define KC_ST_CTIM(st) ((st).st_ctimespec)
+#else
+#define KC_ST_MTIM(st) ((st).st_mtim)
+#define KC_ST_CTIM(st) ((st).st_ctim)
+#endif
+
 extern volatile sig_atomic_t kc_stop;
+bool kc_find_freshclam(char out[PATH_MAX]);
 uint64_t kc_mono_ms(void);
 uint64_t kc_hash_bytes(const void *bytes, size_t n);
 bool kc_path(char out[PATH_MAX], const char *base, const char *leaf);

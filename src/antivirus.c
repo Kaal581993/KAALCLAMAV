@@ -124,8 +124,10 @@ static int copy_seed(const char *source, const char *dest, uid_t owner, gid_t gr
     }
     struct stat after;
     if (kc_stop || remaining || fstat(src, &after) < 0 || st.st_size != after.st_size ||
-        st.st_mtim.tv_sec != after.st_mtim.tv_sec || st.st_mtim.tv_nsec != after.st_mtim.tv_nsec ||
-        st.st_ctim.tv_sec != after.st_ctim.tv_sec || st.st_ctim.tv_nsec != after.st_ctim.tv_nsec)
+        KC_ST_MTIM(st).tv_sec != KC_ST_MTIM(after).tv_sec ||
+        KC_ST_MTIM(st).tv_nsec != KC_ST_MTIM(after).tv_nsec ||
+        KC_ST_CTIM(st).tv_sec != KC_ST_CTIM(after).tv_sec ||
+        KC_ST_CTIM(st).tv_nsec != KC_ST_CTIM(after).tv_nsec)
         ok = false;
     if (geteuid() == 0 && fchown(out, owner, group) < 0)
         ok = false;
@@ -338,13 +340,22 @@ static bool update_database(struct kc_context *c, const char *db, uid_t uid, gid
         close(lock);
         return false;
     }
+    char freshclam_bin[PATH_MAX];
+    if (!kc_find_freshclam(freshclam_bin)) {
+        close(log);
+        close(lock);
+        kc_emit(c, KC_GAP, "updates.freshclam_missing", "freshclam",
+                "freshclam not found in /opt/homebrew/bin, /usr/local/bin, /usr/bin, or PATH; "
+                "set KAAL_FRESHCLAM_PATH or install clamav.");
+        return false;
+    }
     char option[PATH_MAX + 32];
     snprintf(option, sizeof(option), "--config-file=%s", confpath);
-    char *argv[] = {"/usr/bin/freshclam", option, "--stdout", NULL};
+    char *argv[] = {freshclam_bin, option, "--stdout", NULL};
     kc_emit(c, KC_INFO, "updates.started", db,
-            "Official FreshClam updater, timeout_seconds=%u log=%s; downloads signatures only, not "
-            "uploaded samples.",
-            c->cfg.updater_timeout, logpath);
+            "Official FreshClam updater (%s), timeout_seconds=%u log=%s; downloads signatures "
+            "only, not uploaded samples.",
+            freshclam_bin, c->cfg.updater_timeout, logpath);
     int status = kc_run_child(argv[0], argv, log, c->cfg.updater_timeout, uid, gid);
     close(log);
     int mark = managed_file(marker, O_WRONLY, 0600, true);
@@ -505,10 +516,10 @@ static void scan_fd(struct scan_walk *w, int fd, const char *path) {
                 "scope/limits; not a guarantee of a clean file or system.",
                 (unsigned long long)before.st_size, (unsigned long long)scanned_bytes);
     if (fstat(fd, &after) < 0 || before.st_size != after.st_size ||
-        before.st_mtim.tv_sec != after.st_mtim.tv_sec ||
-        before.st_mtim.tv_nsec != after.st_mtim.tv_nsec ||
-        before.st_ctim.tv_sec != after.st_ctim.tv_sec ||
-        before.st_ctim.tv_nsec != after.st_ctim.tv_nsec)
+        KC_ST_MTIM(before).tv_sec != KC_ST_MTIM(after).tv_sec ||
+        KC_ST_MTIM(before).tv_nsec != KC_ST_MTIM(after).tv_nsec ||
+        KC_ST_CTIM(before).tv_sec != KC_ST_CTIM(after).tv_sec ||
+        KC_ST_CTIM(before).tv_nsec != KC_ST_CTIM(after).tv_nsec)
         kc_emit(c, KC_GAP, "av.file_changed_during_scan", path,
                 "The file changed or disappeared during inspection; results are a non-atomic "
                 "snapshot.");
@@ -667,6 +678,7 @@ static void scan_walk(struct scan_walk *w, const char *path, unsigned depth, str
     scan_fd(w, fd, real);
 }
 static void scan_live_executables(struct scan_walk *w) {
+#ifdef __linux__
     DIR *d = opendir("/proc");
     if (!d) {
         kc_emit(w->c, KC_GAP, "av.process_executables", "/proc", "%s", strerror(errno));
@@ -689,6 +701,9 @@ static void scan_live_executables(struct scan_walk *w) {
         scan_fd(w, fd, path);
     }
     closedir(d);
+#else
+    (void)w;
+#endif
 }
 int kc_av_worker(struct kc_context *c, int statsfd) {
     memset(&c->stats, 0, sizeof(c->stats));

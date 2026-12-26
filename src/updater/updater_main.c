@@ -5,17 +5,32 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static void usage(void) {
     puts("kaal-updater " KC_VERSION " — Signed signature & agentic/spyware feed updater\n"
          "Usage: kaal-updater [options]\n"
          "  --state-dir DIR       State directory (default: /var/lib/kaalclam)\n"
-         "  --manifest-url URL    HTTPS URL to signed manifest.json\n"
-         "  --pubkey HEX          64-char Ed25519 public key hex\n"
+         "  --manifest-url URL    HTTPS URL to signed manifest.json (optional custom feed)\n"
+         "  --pubkey HEX          64-char Ed25519 public key hex (required with --manifest-url)\n"
          "  --interval SEC        Daemon polling interval (default: 14400)\n"
          "  --daemon              Run continuously\n"
          "  --no-freshclam        Skip ClamAV freshclam delegation\n"
          "  --help                Show help");
+}
+
+static bool run_freshclam_once(const kaal_updater_cfg_t *cfg) {
+    char bin[PATH_MAX];
+    if (!kc_find_freshclam(bin)) {
+        fprintf(stderr, "kaal-updater: freshclam not found in /opt/homebrew/bin, /usr/local/bin, "
+                        "/usr/bin, or PATH\n");
+        return false;
+    }
+    char *argv[] = {bin, "--stdout", NULL};
+    int rc = kc_run_child(bin, argv, -1, cfg->timeout_sec ? cfg->timeout_sec : 120, geteuid(),
+                          getegid());
+    printf("kaal-updater: freshclam (%s) exit_status=%d\n", bin, rc);
+    return rc == 0;
 }
 
 int main(int argc, char **argv) {
@@ -67,13 +82,20 @@ int main(int argc, char **argv) {
     if (daemon_mode)
         return kaal_updater_daemon(NULL, &cfg, &tbw);
 
+    bool fc_ok = !cfg.use_freshclam || run_freshclam_once(&cfg);
+    bool feed_ok = true;
     kaal_updater_result_t res;
-    bool ok = kaal_updater_run_once(NULL, &cfg, &tbw, &res);
+    memset(&res, 0, sizeof(res));
+    if (cfg.feed_manifest_url[0])
+        feed_ok = kaal_updater_run_once(NULL, &cfg, &tbw, &res);
+
     kaal_tbw_snapshot_t snap;
     kaal_tbw_snapshot(&tbw, &snap);
-    printf("kaal-updater: status=%s version=%s bytes_written=%llu ssd_tbw=%.9f TB (%s)\n",
-           ok ? "ok" : "error", res.version_tag[0] ? res.version_tag : "none",
-           (unsigned long long)snap.write_bytes, snap.tbw_consumed,
-           ok ? "verified" : res.last_error);
+    bool ok = fc_ok && feed_ok;
+    printf("kaal-updater: status=%s freshclam=%s custom_feed=%s bytes_written=%llu "
+           "ssd_tbw=%.9f TB\n",
+           ok ? "ok" : "error", cfg.use_freshclam ? (fc_ok ? "ok" : "failed") : "skipped",
+           cfg.feed_manifest_url[0] ? (feed_ok ? "verified" : res.last_error) : "none_configured",
+           (unsigned long long)snap.write_bytes, snap.tbw_consumed);
     return ok ? 0 : 1;
 }

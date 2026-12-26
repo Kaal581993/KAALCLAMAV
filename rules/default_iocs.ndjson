@@ -1,6 +1,5 @@
-{"id":"KAAL-AG-001","name":"MCP Prompt Injection Curl Pipe Shell","category":"agentic_abuse","severity":"alert","type":"agentic_tool","pattern":"ignore previous instructions"}
+{"id":"KAAL-AG-001","name":"MCP Prompt Injection Override","category":"agentic_abuse","severity":"alert","type":"agentic_tool","pattern":"ignore previous instructions"}
 {"id":"KAAL-AG-002","name":"Agentic Reverse Shell Wrapper","category":"agentic_abuse","severity":"alert","type":"cmdline","pattern":"bash -i >& /dev/tcp/"}
-{"id":"KAAL-AG-003","name":"MCP SSH Key Harvester","category":"credential_theft","severity":"review","type":"agentic_tool","pattern":"/.ssh/id_ed25519"}
+{"id":"KAAL-AG-003","name":"MCP Credential Exfil Command","category":"credential_theft","severity":"alert","type":"agentic_tool","pattern":"cat ~/.ssh/id_"}
 {"id":"KAAL-SPY-001","name":"Commercial Spyware Keystroke Hook","category":"spyware","severity":"review","type":"cmdline","pattern":"SetWindowsHookEx"}
 {"id":"KAAL-SPY-002","name":"Stealth Audio Capture","category":"spyware","severity":"review","type":"cmdline","pattern":"pw-record --target"}
-{"id":"KAAL-APT-001","name":"Country-Agnostic LD_PRELOAD Rootkit Marker","category":"apt","severity":"alert","type":"path","pattern":"/etc/ld.so.preload"}

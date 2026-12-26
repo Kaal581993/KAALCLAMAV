@@ -14,19 +14,17 @@
 #include <time.h>
 #include <unistd.h>
 
-/* Default Ed25519 verification key placeholder (replaced at release signing time). */
-static const char DEFAULT_PUBKEY_HEX[] =
-    "4b61616c436c616d41565f456432353531395f52656c656173655f4b65793031";
-
 void kaal_updater_default_cfg(kaal_updater_cfg_t *cfg, const char *state_dir) {
     memset(cfg, 0, sizeof(*cfg));
     snprintf(cfg->state_dir, sizeof(cfg->state_dir), "%s",
              state_dir && *state_dir ? state_dir : "/var/lib/kaalclam");
-    snprintf(cfg->feed_manifest_url, sizeof(cfg->feed_manifest_url),
-             "https://kaal581993.github.io/KAALCLAMAV/feeds/manifest.json");
+    /* No dummy default feed URL or placeholder signing key is bundled.
+     * Official ClamAV signatures update via freshclam; custom HTTPS feeds
+     * require explicit --manifest-url and --pubkey (64-char Ed25519 hex). */
+    cfg->feed_manifest_url[0] = '\0';
+    cfg->trusted_pubkey_hex[0] = '\0';
     snprintf(cfg->clamav_mirror_url, sizeof(cfg->clamav_mirror_url),
              "https://database.clamav.net");
-    snprintf(cfg->trusted_pubkey_hex, sizeof(cfg->trusted_pubkey_hex), "%s", DEFAULT_PUBKEY_HEX);
     cfg->interval_sec = 14400;
     cfg->timeout_sec = 120;
     cfg->verify_signatures = true;
@@ -160,6 +158,23 @@ bool kaal_updater_run_once(struct kc_context *ctx, const kaal_updater_cfg_t *cfg
     res->timestamp_unix = (uint64_t)time(NULL);
     if (!cfg || !cfg->state_dir[0]) {
         snprintf(res->last_error, sizeof(res->last_error), "Invalid updater configuration");
+        return false;
+    }
+    if (!cfg->feed_manifest_url[0]) {
+        snprintf(res->last_error, sizeof(res->last_error),
+                 "No custom feed manifest URL configured; pass --manifest-url URL and --pubkey "
+                 "HEX (official ClamAV databases update via freshclam).");
+        if (ctx)
+            kc_emit(ctx, KC_INFO, "updater.no_custom_feed", "kaal-updater", "%s", res->last_error);
+        return false;
+    }
+    if (cfg->verify_signatures && !cfg->allow_insecure_dev && strlen(cfg->trusted_pubkey_hex) != 64) {
+        snprintf(res->last_error, sizeof(res->last_error),
+                 "No valid 64-char Ed25519 public key configured (--pubkey HEX); refusing "
+                 "unverified remote feed.");
+        if (ctx)
+            kc_emit(ctx, KC_GAP, "updater.missing_pubkey", cfg->feed_manifest_url, "%s",
+                    res->last_error);
         return false;
     }
     (void)ensure_dir(cfg->state_dir);

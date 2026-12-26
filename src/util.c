@@ -6,7 +6,9 @@
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __linux__
 #include <sys/prctl.h>
+#endif
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -308,6 +310,54 @@ int kc_secure_dir(const char *path, mode_t mode) {
     close(fd);
     return 0;
 }
+bool kc_find_freshclam(char out[PATH_MAX]) {
+    if (!out)
+        return false;
+    out[0] = '\0';
+    const char *env_override = getenv("KAAL_FRESHCLAM_PATH");
+    if (env_override && env_override[0] == '/' && strlen(env_override) < PATH_MAX &&
+        access(env_override, X_OK) == 0) {
+        snprintf(out, PATH_MAX, "%s", env_override);
+        return true;
+    }
+    static const char *const candidates[] = {
+#ifdef __APPLE__
+        "/opt/homebrew/bin/freshclam",
+        "/usr/local/bin/freshclam",
+        "/usr/bin/freshclam"
+#else
+        "/usr/bin/freshclam",
+        "/usr/local/bin/freshclam",
+        "/opt/homebrew/bin/freshclam"
+#endif
+    };
+    for (size_t i = 0; i < sizeof(candidates) / sizeof(*candidates); ++i) {
+        if (access(candidates[i], X_OK) == 0) {
+            snprintf(out, PATH_MAX, "%s", candidates[i]);
+            return true;
+        }
+    }
+    const char *path_env = getenv("PATH");
+    if (path_env && *path_env) {
+        char *dup = strdup(path_env);
+        if (dup) {
+            char *save = NULL;
+            for (char *dir = strtok_r(dup, ":", &save); dir; dir = strtok_r(NULL, ":", &save)) {
+                if (dir[0] != '/')
+                    continue;
+                char cand[PATH_MAX];
+                if (kc_path(cand, dir, "freshclam") && access(cand, X_OK) == 0) {
+                    snprintf(out, PATH_MAX, "%s", cand);
+                    free(dup);
+                    return true;
+                }
+            }
+            free(dup);
+        }
+    }
+    return false;
+}
+
 int kc_run_child(const char *program, char *const argv[], int logfd, unsigned timeout, uid_t uid,
                  gid_t gid) {
     if (!program || program[0] != '/') {
@@ -333,10 +383,17 @@ int kc_run_child(const char *program, char *const argv[], int logfd, unsigned ti
             if (setgroups(0, NULL) || setgid(gid) || setuid(uid))
                 _exit(126);
         }
+#ifdef __linux__
         if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) < 0)
             _exit(126);
+#endif
         /* No shell, loader overrides, proxy overrides, or inherited callbacks. */
-        char *environment[] = {"PATH=/usr/bin:/bin", "LANG=C", "LC_ALL=C", NULL};
+#ifdef __APPLE__
+        char *environment[] = {"PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin", "LANG=C",
+                               "LC_ALL=C", NULL};
+#else
+        char *environment[] = {"PATH=/usr/local/bin:/usr/bin:/bin", "LANG=C", "LC_ALL=C", NULL};
+#endif
         execve(program, argv, environment);
         _exit(errno == ENOENT ? 127 : 126);
     }

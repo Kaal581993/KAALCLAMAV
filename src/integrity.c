@@ -61,10 +61,10 @@ bool kc_sha256_limited(const char *path, uint64_t limit, uint64_t *bytes, char h
     if (ok)
         ok = fstat(fd, &after) == 0 && before.st_dev == after.st_dev &&
              before.st_ino == after.st_ino && before.st_size == after.st_size &&
-             before.st_mtim.tv_sec == after.st_mtim.tv_sec &&
-             before.st_mtim.tv_nsec == after.st_mtim.tv_nsec &&
-             before.st_ctim.tv_sec == after.st_ctim.tv_sec &&
-             before.st_ctim.tv_nsec == after.st_ctim.tv_nsec;
+             KC_ST_MTIM(before).tv_sec == KC_ST_MTIM(after).tv_sec &&
+             KC_ST_MTIM(before).tv_nsec == KC_ST_MTIM(after).tv_nsec &&
+             KC_ST_CTIM(before).tv_sec == KC_ST_CTIM(after).tv_sec &&
+             KC_ST_CTIM(before).tv_nsec == KC_ST_CTIM(after).tv_nsec;
     EVP_MD_CTX_free(md);
     close(fd);
     if (!ok) {

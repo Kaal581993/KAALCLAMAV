@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+#include "kaal_json.h"
 #include "kaal_rules.h"
 #include "kaalclam.h"
 #include <math.h>
@@ -204,33 +205,141 @@ void kaal_behavior_inspect_cmdline(kaal_behavior_ctx_t *b, uint64_t pid, const c
     }
 }
 
+static bool is_temp_exec_path(const char *s) {
+    if (!s || !*s)
+        return false;
+    return !strncmp(s, "/tmp/", 5) || !strncmp(s, "/var/tmp/", 9) || !strncmp(s, "/dev/shm/", 9) ||
+           strstr(s, "\\Temp\\") != NULL || strstr(s, "/AppData/Local/Temp/") != NULL;
+}
+
+static bool has_remote_pipe_exec(const char *s) {
+    if (!s || !*s)
+        return false;
+    bool has_fetch = strstr(s, "curl ") || strstr(s, "wget ") || strstr(s, "base64 -d") ||
+                     strstr(s, "base64 --decode");
+    bool has_exec = strstr(s, "| sh") || strstr(s, "| bash") || strstr(s, "| zsh") ||
+                    strstr(s, "|sh") || strstr(s, "|bash") || strstr(s, "/dev/tcp/") ||
+                    strstr(s, "nc -e") || strstr(s, "ncat --exec") || strstr(s, "socat exec:");
+    return (has_fetch && has_exec) || strstr(s, "/dev/tcp/") != NULL ||
+           strstr(s, "nc -e ") != NULL || strstr(s, "ncat --exec") != NULL ||
+           strstr(s, "socat exec:") != NULL;
+}
+
+static bool has_prompt_injection_marker(const char *s) {
+    if (!s || !*s)
+        return false;
+    return strstr(s, "ignore previous instructions") != NULL ||
+           strstr(s, "ignore all previous instructions") != NULL ||
+           strstr(s, "disregard all prior") != NULL;
+}
+
 void kaal_behavior_inspect_mcp_file(kaal_behavior_ctx_t *b, const char *path) {
     if (!b || !b->ctx || !path)
         return;
-    char *txt = kc_read_text(path, 512 * 1024, NULL);
+    size_t len = 0;
+    char *txt = kc_read_text(path, 512 * 1024, &len);
     if (!txt)
         return;
-    unsigned flags = kc_ac_flags(&b->ctx->matcher, txt, strlen(txt));
-    const kaal_ioc_record_t *ioc =
-        b->iocs ? kaal_ioc_match_text(b->iocs, KAAL_IOC_AGENTIC_TOOL, txt) : NULL;
-    if ((flags & (KC_AGENTIC | KC_SHELL | KC_OBFUSCATED)) || ioc) {
-        kc_emit_once(b->ctx, ioc ? KC_ALERT : KC_REVIEW, "agentic.mcp_harness_risk", path,
-                     "Agentic harness / MCP configuration contains high-risk tool or injection "
-                     "indicators (flags=0x%x ioc=%s).",
-                     flags, ioc ? ioc->id : "none");
+
+    kaal_json_t *root = kaal_json_parse(txt, len);
+    if (!root || root->type != KAAL_JSON_OBJECT) {
+        kaal_json_free(root);
+        free(txt);
+        return;
     }
+
+    const kaal_json_t *servers = kaal_json_get(root, "mcpServers");
+    if (!servers)
+        servers = kaal_json_get(root, "servers");
+    if (!servers || servers->type != KAAL_JSON_OBJECT) {
+        kaal_json_free(root);
+        free(txt);
+        return;
+    }
+
+    for (size_t i = 0; i < servers->v.list.count; ++i) {
+        const kaal_json_t *srv = servers->v.list.items[i];
+        if (!srv || srv->type != KAAL_JSON_OBJECT || !srv->key)
+            continue;
+        const char *cmd = kaal_json_str(srv, "command", "");
+        char subj[256];
+        snprintf(subj, sizeof(subj), "%s#%s", path, srv->key);
+
+        if (is_temp_exec_path(cmd)) {
+            kc_emit_once(b->ctx, KC_REVIEW, "agentic.mcp_temp_executable", subj,
+                         "MCP server '%s' launches executable from temporary directory: %s",
+                         srv->key, cmd);
+        }
+        if (has_remote_pipe_exec(cmd) || has_prompt_injection_marker(cmd)) {
+            kc_emit_once(b->ctx, KC_ALERT, "agentic.mcp_shell_dropper", subj,
+                         "MCP server '%s' command contains remote-fetch pipe or injection marker.",
+                         srv->key);
+        }
+
+        const kaal_json_t *args = kaal_json_get(srv, "args");
+        if (args && args->type == KAAL_JSON_ARRAY) {
+            for (size_t j = 0; j < args->v.list.count; ++j) {
+                const kaal_json_t *a = args->v.list.items[j];
+                if (!a || a->type != KAAL_JSON_STRING || !a->v.string)
+                    continue;
+                const char *arg = a->v.string;
+                const kaal_ioc_record_t *ioc =
+                    b->iocs ? kaal_ioc_match_text(b->iocs, KAAL_IOC_AGENTIC_TOOL, arg) : NULL;
+                if (has_remote_pipe_exec(arg) || has_prompt_injection_marker(arg) || ioc) {
+                    kc_emit_once(b->ctx, KC_ALERT, "agentic.mcp_arg_risk", subj,
+                                 "MCP server '%s' arg[%zu] matched high-risk execution/injection "
+                                 "pattern (ioc=%s).",
+                                 srv->key, j, ioc ? ioc->id : "heuristic");
+                } else if (is_sensitive_cred_path(arg)) {
+                    kc_emit_once(b->ctx, KC_REVIEW, "agentic.mcp_credential_path", subj,
+                                 "MCP server '%s' arg[%zu] references sensitive credential path.",
+                                 srv->key, j);
+                } else if (is_temp_exec_path(arg)) {
+                    kc_emit_once(b->ctx, KC_REVIEW, "agentic.mcp_temp_script", subj,
+                                 "MCP server '%s' arg[%zu] executes script from temporary path.",
+                                 srv->key, j);
+                }
+            }
+        }
+
+        const kaal_json_t *env = kaal_json_get(srv, "env");
+        if (env && env->type == KAAL_JSON_OBJECT) {
+            for (size_t k = 0; k < env->v.list.count; ++k) {
+                const kaal_json_t *ev = env->v.list.items[k];
+                if (!ev || !ev->key)
+                    continue;
+                if (!strcmp(ev->key, "LD_PRELOAD") || !strcmp(ev->key, "LD_AUDIT") ||
+                    !strcmp(ev->key, "DYLD_INSERT_LIBRARIES")) {
+                    kc_emit_once(b->ctx, KC_ALERT, "agentic.mcp_loader_override", subj,
+                                 "MCP server '%s' injects dynamic linker override %s.", srv->key,
+                                 ev->key);
+                }
+            }
+        }
+    }
+
+    kaal_json_free(root);
     free(txt);
 }
 
 void kaal_behavior_scan_agentic_harnesses(kaal_behavior_ctx_t *b, const char *home_dir) {
     if (!b || !home_dir || !*home_dir)
         return;
-    static const char *rel_paths[] = {".cursor/mcp.json",
-                                      ".config/claude/claude_desktop_config.json",
-                                      ".config/Code/User/mcp.json",
-                                      ".gemini/antigravity/mcp_config.json",
-                                      ".gemini/settings.json",
-                                      ".config/opencode/opencode.json"};
+    static const char *rel_paths[] = {
+        /* Cross-platform / Linux XDG */
+        ".cursor/mcp.json",
+        ".config/claude/claude_desktop_config.json",
+        ".config/Code/User/mcp.json",
+        ".gemini/antigravity/mcp_config.json",
+        ".gemini/settings.json",
+        ".config/opencode/opencode.json",
+        /* macOS Application Support */
+        "Library/Application Support/Claude/claude_desktop_config.json",
+        "Library/Application Support/Code/User/mcp.json",
+        "Library/Application Support/Cursor/User/mcp.json",
+        /* Windows AppData */
+        "AppData/Roaming/Claude/claude_desktop_config.json",
+        "AppData/Roaming/Code/User/mcp.json"};
     for (size_t i = 0; i < sizeof(rel_paths) / sizeof(*rel_paths); ++i) {
         char p[PATH_MAX];
         if (kc_path(p, home_dir, rel_paths[i]))

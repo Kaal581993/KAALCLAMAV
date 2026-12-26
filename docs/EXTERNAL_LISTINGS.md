@@ -13,6 +13,6 @@ Use consistent product metadata across every listing to maximize search and AI c
 - [ ] **GitHub Repository Settings**: Set website to `https://kaal581993.github.io/KAALCLAMAV/`, enable GitHub Pages from `/docs`, add all 9 GitHub Topics.
 - [ ] **AlternativeTo**: Submit under Security & Privacy -> Antivirus Software (tags: Linux, Windows, macOS, Open Source, ClamAV alternative).
 - [ ] **Arch User Repository (AUR)**: Publish `packaging/arch/PKGBUILD` as `kaalclamav`.
-- [ ] **WinGet (`microsoft/winget-pkgs`)**: Open PR with `packaging/winget/Kaal581993.KAALCLAMAV*.yaml`.
+- [ ] **WinGet (`microsoft/winget-pkgs`)**: Once a signed Windows `.exe` installer is published in GitHub Releases, generate real manifests with `wingetcreate` (no placeholder all-zero SHA-256 manifests are kept in-repo).
 - [ ] **Awesome-Security / Awesome-Linux Lists**: Submit PR adding `- [KAALCLAMAV](https://github.com/Kaal581993/KAALCLAMAV) - Lightweight C17 antivirus, eBPF/fanotify monitor, and AI agentic threat suite.`
 - [ ] **SourceForge / FossHub**: Mirror checksummed release tarballs and installers linking back to GitHub Releases.

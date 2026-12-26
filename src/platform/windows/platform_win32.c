@@ -15,7 +15,6 @@
 static kaal_event_cb g_win_cb = NULL;
 static void *g_win_ctx = NULL;
 static HANDLE g_dir_watch = INVALID_HANDLE_VALUE;
-static TRACEHANDLE g_etw_session = 0;
 
 static void utf16_to_utf8(const wchar_t *w, char *out, size_t out_sz) {
     if (!w || !out || !out_sz)
@@ -40,7 +39,7 @@ bool kaal_plat_init(struct kc_context *ctx, kaal_plat_caps_t *caps) {
         }
         caps->privileged = elevated != FALSE;
         snprintf(caps->backend_summary, sizeof(caps->backend_summary),
-                 "windows(toolhelp32+registry+etw-ready%s)",
+                 "windows(toolhelp32+registry+dirwatch%s)",
                  caps->privileged ? "+elevated" : "+standard");
     }
     return true;
@@ -143,12 +142,13 @@ void kaal_plat_audit_kernel(struct kc_context *ctx) {
 }
 
 void kaal_plat_audit_logs(struct kc_context *ctx) {
-    kc_emit(ctx, KC_INFO, "journal.windows_eventlog", "EventLog",
-            "Windows Event Log adapter active via ETW/EVT ready state.");
+    kc_emit_once(ctx, KC_GAP, "journal.windows_unavailable", "EventLog",
+                 "Windows Event Log reading is not implemented yet.");
 }
 
 void kaal_plat_check_hidden_pids(struct kc_context *ctx) {
-    (void)ctx;
+    kc_emit_once(ctx, KC_GAP, "process.hidden_pid_unavailable", "Windows",
+                 "Cross-view hidden PID detection is Linux-only.");
 }
 
 bool kaal_plat_watch_start(struct kc_context *ctx, const char **paths, size_t n,
@@ -159,7 +159,9 @@ bool kaal_plat_watch_start(struct kc_context *ctx, const char **paths, size_t n,
         memset(caps, 0, sizeof(*caps));
         caps->etw_active = false;
         snprintf(caps->backend_summary, sizeof(caps->backend_summary),
-                 "windows(ReadDirectoryChangesW+ETW-ready)");
+                 "windows(FindFirstChangeNotificationW)");
+        snprintf(caps->gap_reason, sizeof(caps->gap_reason),
+                 "ETW kernel tracing is not yet enabled; watching first directory only.");
     }
     if (n > 0 && paths && paths[0]) {
         wchar_t wdir[MAX_PATH];
@@ -169,7 +171,6 @@ bool kaal_plat_watch_start(struct kc_context *ctx, const char **paths, size_t n,
         }
     }
     (void)ctx;
-    (void)g_etw_session;
     return g_dir_watch != INVALID_HANDLE_VALUE;
 }
 
@@ -184,8 +185,8 @@ int kaal_plat_watch_poll(int timeout_ms) {
             kaal_event_t evt = {0};
             evt.timestamp_ns = kc_mono_ms() * 1000000ULL;
             evt.type = KAAL_EVT_FILE_ACCESS;
-            evt.flags = KAAL_EVT_F_ETW;
-            snprintf(evt.target, sizeof(evt.target), "win32-watch-change");
+            evt.flags = 0;
+            snprintf(evt.target, sizeof(evt.target), "win32-dir-change");
             g_win_cb(&evt, g_win_ctx);
         }
         FindNextChangeNotification(g_dir_watch);

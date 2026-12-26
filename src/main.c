@@ -463,6 +463,18 @@ static int config(struct kc_config *c, int argc, char **argv) {
 
 static void default_scope(struct kc_config *c, char paths[24][PATH_MAX]) {
     c->default_scope = true;
+#ifdef __APPLE__
+    const char *relative[] = {"Library/LaunchAgents", ".zshrc", ".zprofile", ".bash_profile",
+                              ".bashrc", ".local/bin"};
+    unsigned used = 0;
+    for (size_t i = 0; i < sizeof(relative) / sizeof(*relative); ++i)
+        if (kc_path(paths[used], c->home, relative[i]))
+            c->scan_paths[c->scan_path_count++] = paths[used++];
+    const char *system[] = {"/Library/LaunchAgents", "/Library/LaunchDaemons",
+                            "/opt/homebrew/bin", "/usr/local/bin", "/tmp"};
+    for (size_t i = 0; i < sizeof(system) / sizeof(*system); ++i)
+        c->scan_paths[c->scan_path_count++] = system[i];
+#else
     const char *relative[] = {".config/autostart",
                               ".config/autostart-scripts",
                               ".config/systemd/user",
@@ -484,11 +496,17 @@ static void default_scope(struct kc_config *c, char paths[24][PATH_MAX]) {
                             "/etc/cron.hourly",  "/dev/shm",          "/tmp"};
     for (size_t i = 0; i < sizeof(system) / sizeof(*system); ++i)
         c->scan_paths[c->scan_path_count++] = system[i];
+#endif
 }
 
 static pid_t start_worker(struct kc_context *c, int *readfd) {
     int pipefd[2];
+#ifdef __linux__
     if (pipe2(pipefd, O_CLOEXEC) < 0) {
+#else
+    if (pipe(pipefd) < 0 || fcntl(pipefd[0], F_SETFD, FD_CLOEXEC) < 0 ||
+        fcntl(pipefd[1], F_SETFD, FD_CLOEXEC) < 0) {
+#endif
         kc_emit(c, KC_GAP, "av.worker_pipe", "scan", "%s", strerror(errno));
         return 0;
     }
@@ -902,18 +920,22 @@ int main(int argc, char **argv) {
                     "Local JSON-RPC IPC server ready for UI connections.");
     }
 
+#ifdef KAAL_HAVE_LIBINPUT
     struct kc_input *input = (c->cfg.update_only || c->cfg.scan_full || c->cfg.scan_apps)
                                  ? NULL
                                  : kc_input_open(c);
+#endif
     uint64_t start = kc_mono_ms(), deadline = start + (uint64_t)c->cfg.duration * 1000,
              next_audit = start + (uint64_t)c->cfg.interval * 1000,
              next_refresh = start + (uint64_t)c->cfg.update_interval * 1000;
     bool observing = !c->cfg.update_only && (c->cfg.watch || c->cfg.duration > 0);
     unsigned rounds = 0;
+#ifdef KAAL_HAVE_LIBINPUT
     if (!observing && input) {
         kc_input_close(input);
         input = NULL;
     }
+#endif
     while (!kc_stop) {
         if (ipc_state && ipc_state->worker && !worker) {
             worker = ipc_state->worker;
@@ -931,8 +953,10 @@ int main(int argc, char **argv) {
         uint64_t now = kc_mono_ms();
         if (observing && !c->cfg.watch && now >= deadline) {
             observing = false;
+#ifdef KAAL_HAVE_LIBINPUT
             kc_input_close(input);
             input = NULL;
+#endif
             kc_emit(
                 c, KC_INFO, "input.observation_finished", "input",
                 "Requested observation window finished; waiting for any remaining signature scan.");
@@ -956,15 +980,22 @@ int main(int argc, char **argv) {
             }
             next_refresh = now + (uint64_t)c->cfg.update_interval * 1000;
         }
+#ifdef KAAL_HAVE_LIBINPUT
         if (input)
             kc_input_tick(input, 80);
         else {
             struct timespec pause = {0, 80000000};
             nanosleep(&pause, NULL);
         }
+#else
+        struct timespec pause = {0, 80000000};
+        nanosleep(&pause, NULL);
+#endif
     }
+#ifdef KAAL_HAVE_LIBINPUT
     if (input)
         kc_input_close(input);
+#endif
     if (c->cfg.watch)
         kaal_plat_watch_stop();
     if (kc_stop)

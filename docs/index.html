@@ -104,20 +104,15 @@
     <section>
       <h2>Quick Install Commands</h2>
       <p>Install KAALCLAMAV in one command using your operating system's native package manager or build from source with CMake.</p>
-      <pre><code># Arch Linux (AUR / PKGBUILD)
-yay -S kaalclamav
+      <pre><code># macOS (Homebrew Tap — live)
+brew install Kaal581993/tap/kaalclamav
 
-# Debian / Ubuntu (.deb release)
-curl -fsSL https://github.com/Kaal581993/KAALCLAMAV/releases/latest/download/kaalclamav_0.2.0_amd64.deb -o kaalclamav.deb &amp;&amp; sudo apt install ./kaalclamav.deb
+# Build from source (Linux / macOS)
+git clone https://github.com/Kaal581993/KAALCLAMAV.git
+cd KAALCLAMAV &amp;&amp; make check
 
-# Fedora / RHEL (.rpm release)
-sudo dnf install https://github.com/Kaal581993/KAALCLAMAV/releases/latest/download/kaalclamav-0.2.0-1.x86_64.rpm
-
-# Windows (WinGet)
-winget install Kaal581993.KAALCLAMAV
-
-# macOS (Homebrew)
-brew install Kaal581993/tap/kaalclamav</code></pre>
+# Nix Flake
+nix run github:Kaal581993/KAALCLAMAV</code></pre>
     </section>
 
     <section>
@@ -125,7 +120,7 @@ brew install Kaal581993/tap/kaalclamav</code></pre>
       <div class="grid">
         <article class="card">
           <h3>Kernel &amp; Platform Hooks</h3>
-          <p>Linux <code>fanotify</code>/<code>inotify</code>, <code>/proc</code> hidden-PID cross-checks, and CO-RE eBPF tracepoints (<code>execve</code>, <code>ptrace</code>, <code>init_module</code>, <code>connect</code>), plus Windows Toolhelp32/Registry/ETW and macOS <code>libproc</code>/Launchd adapters.</p>
+          <p>Linux <code>fanotify</code>/<code>inotify</code>, <code>/proc</code> hidden-PID cross-checks, and CO-RE eBPF tracepoints (<code>execve</code>, <code>ptrace</code>, <code>init_module</code>, <code>connect</code>), plus macOS <code>libproc</code>/<code>FSEvents</code> and Windows <code>Toolhelp32</code>/Registry/dir-watch adapters.</p>
         </article>
         <article class="card">
           <h3>AI Agentic &amp; Spyware Protection</h3>

@@ -82,13 +82,17 @@ elseif(APPLE)
 else()
     list(APPEND KAAL_CORE_SOURCES
         src/audit.c
-        src/input.c
-        src/journal.c
         src/platform/linux/platform_linux.c
         src/platform/linux/fs_watch_linux.c
         src/platform/linux/ebpf_monitor_linux.c
         src/ipc/ipc_posix.c
     )
+    if(SYSTEMD_FOUND)
+        list(APPEND KAAL_CORE_SOURCES src/journal.c)
+    endif()
+    if(SYSTEMD_FOUND AND LIBINPUT_FOUND AND LIBUDEV_FOUND)
+        list(APPEND KAAL_CORE_SOURCES src/input.c)
+    endif()
 endif()
 
 add_library(kaal_core STATIC ${KAAL_CORE_SOURCES})
@@ -103,6 +107,10 @@ target_link_libraries(kaal_core PUBLIC
     $<$<NOT:$<BOOL:${MSVC}>>:m>
 )
 
+if(APPLE)
+    target_link_libraries(kaal_core PUBLIC "-framework CoreServices")
+endif()
+
 if(UNIX AND NOT APPLE)
     if(SYSTEMD_FOUND)
         target_link_libraries(kaal_core PUBLIC PkgConfig::SYSTEMD)
@@ -112,6 +120,9 @@ if(UNIX AND NOT APPLE)
     endif()
     if(LIBUDEV_FOUND)
         target_link_libraries(kaal_core PUBLIC PkgConfig::LIBUDEV)
+    endif()
+    if(SYSTEMD_FOUND AND LIBINPUT_FOUND AND LIBUDEV_FOUND)
+        target_compile_definitions(kaal_core PUBLIC KAAL_HAVE_LIBINPUT=1)
     endif()
     if(KAAL_ENABLE_EBPF AND LIBBPF_FOUND)
         target_compile_definitions(kaal_core PUBLIC KAAL_HAVE_LIBBPF=1)
