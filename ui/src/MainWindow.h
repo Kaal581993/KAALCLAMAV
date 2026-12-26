@@ -4,8 +4,11 @@
 #include "IpcClient.h"
 #include <QCheckBox>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QMainWindow>
+#include <QPlainTextEdit>
+#include <QProcess>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSpinBox>
@@ -23,6 +26,9 @@ private slots:
     void startScanMode(const QString &mode);
     void cancelScan();
     void runUpdater();
+    void openSendLogsDialog();
+    void dismissSelectedAlert();
+    void clearAllAlerts();
     void refreshQuarantine();
     void restoreSelectedQuarantine();
     void deleteSelectedQuarantine();
@@ -31,6 +37,9 @@ private slots:
 private:
     void setupUi();
     void applyDarkTheme();
+    void appendLog(const QString &line);
+    QString findUpdaterBinary() const;
+    QString defaultStateDir() const;
     QWidget *buildDashboardPage();
     QWidget *buildScansPage();
     QWidget *buildAlertsQuarantinePage();
@@ -38,6 +47,11 @@ private:
 
     IpcClient m_ipc;
     QTimer m_pollTimer;
+    QProcess *m_updaterProc = nullptr;
+    QString m_updaterOutputBuf;
+    QString m_lastAlertsSignature;
+    bool m_scanEverStarted = false;
+    QStringList m_sessionLogs;
 
     QListWidget *m_navList = nullptr;
     QStackedWidget *m_stack = nullptr;
@@ -59,6 +73,7 @@ private:
     QPushButton *m_btnAppScan = nullptr;
     QPushButton *m_btnFullScan = nullptr;
     QPushButton *m_btnCancelScan = nullptr;
+    QPlainTextEdit *m_logView = nullptr;
 
     /* Alerts & Quarantine widgets */
     QTableWidget *m_alertsTable = nullptr;
@@ -66,6 +81,8 @@ private:
 
     /* Updater & Settings widgets */
     QLabel *m_updaterResultLabel = nullptr;
+    QLineEdit *m_editManifestUrl = nullptr;
+    QLineEdit *m_editPubkeyHex = nullptr;
     QCheckBox *m_chkQuarantineOnMatch = nullptr;
     QSpinBox *m_spinUpdateHours = nullptr;
 };

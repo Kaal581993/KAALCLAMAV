@@ -134,6 +134,8 @@ int kc_report_open(struct kc_context *c) {
     return c->report_fd < 0 ? -1 : 0;
 }
 static void emitv(struct kc_context *c, enum kc_level level, const char *code, const char *subject,
+                  const char *fmt, va_list ap) __attribute__((format(printf, 5, 0)));
+static void emitv(struct kc_context *c, enum kc_level level, const char *code, const char *subject,
                   const char *fmt, va_list ap) {
     static const char *names[] = {"info", "review", "alert", "unavailable"};
     char details[6000];

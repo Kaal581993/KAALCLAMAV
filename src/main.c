@@ -37,7 +37,9 @@ struct daemon_ipc_state {
     bool scan_running;
     char active_scan_mode[32];
     uint64_t last_update_unix;
-    char last_update_status[64];
+    char last_update_status[512];
+    char feed_manifest_url[1024];
+    char feed_pubkey_hex[65];
     struct ipc_alert_item alerts[MAX_RING_ALERTS];
     size_t alert_head;
     size_t alert_count;
@@ -89,6 +91,7 @@ static void usage(FILE *out) {
         "  --state-dir DIR         Private signature/quarantine state (absolute path)\n"
         "  --ipc                   Enable local JSON-RPC IPC server for Qt6 UI\n"
         "  --ipc-socket PATH       Custom IPC Unix socket / Named Pipe endpoint\n"
+        "  --export-logs FILE      Write a new private diagnostic JSON log bundle and exit\n"
         "  --baseline-create FILE  Create SHA256 baseline of --scan paths\n"
         "  --baseline-check FILE   Compare files with an existing baseline\n"
         "  --self-test             Test native signature engine with an inert marker\n"
@@ -173,6 +176,7 @@ static int config(struct kc_config *c, int argc, char **argv) {
         OPT_STATE,
         OPT_IPC,
         OPT_IPC_SOCKET,
+        OPT_EXPORT_LOGS,
         OPT_BASE_CREATE,
         OPT_BASE_CHECK,
         OPT_SELF_TEST,
@@ -212,6 +216,7 @@ static int config(struct kc_config *c, int argc, char **argv) {
         {"state-dir", required_argument, NULL, OPT_STATE},
         {"ipc", no_argument, NULL, OPT_IPC},
         {"ipc-socket", required_argument, NULL, OPT_IPC_SOCKET},
+        {"export-logs", required_argument, NULL, OPT_EXPORT_LOGS},
         {"baseline-create", required_argument, NULL, OPT_BASE_CREATE},
         {"baseline-check", required_argument, NULL, OPT_BASE_CHECK},
         {"self-test", no_argument, NULL, OPT_SELF_TEST},
@@ -289,6 +294,9 @@ static int config(struct kc_config *c, int argc, char **argv) {
         case OPT_IPC_SOCKET:
             c->daemon_ipc = true;
             snprintf(c->ipc_endpoint, sizeof(c->ipc_endpoint), "%s", optarg);
+            break;
+        case OPT_EXPORT_LOGS:
+            c->export_logs_path = optarg;
             break;
         case OPT_NO_SIG:
             c->signatures = false;
@@ -596,15 +604,155 @@ static void on_emit_ring(enum kc_level level, const char *code, const char *subj
     snprintf(slot->detail, sizeof(slot->detail), "%s", detail ? detail : "");
 
     if (st->srv) {
+        char *ec = kc_json_escape(slot->code);
+        char *es = kc_json_escape(slot->subject);
+        char *ed = kc_json_escape(slot->detail);
         char *notif = NULL;
         if (asprintf(&notif,
                      "{\"event\":\"alert.new\",\"level\":\"%s\",\"code\":\"%s\","
                      "\"subject\":\"%s\",\"detail\":\"%s\"}",
-                     slot->level, slot->code, slot->subject, slot->detail) > 0) {
+                     slot->level, ec ? ec : "", es ? es : "", ed ? ed : "") > 0) {
             kaal_ipc_server_broadcast(st->srv, notif);
             free(notif);
         }
+        free(ec);
+        free(es);
+        free(ed);
     }
+}
+
+static char *read_report_tail_escaped(const char *path, size_t max_bytes) {
+    if (!path || !*path)
+        return strdup("");
+    int fd = open(path, O_RDONLY | O_NOFOLLOW);
+    if (fd < 0)
+        return strdup("");
+    struct stat sb;
+    if (fstat(fd, &sb) < 0 || !S_ISREG(sb.st_mode)) {
+        close(fd);
+        return strdup("");
+    }
+    off_t sz = sb.st_size;
+    off_t start = sz > (off_t)max_bytes ? sz - (off_t)max_bytes : 0;
+    size_t want = (size_t)(sz - start);
+    char *raw = calloc(1, want + 1);
+    if (!raw) {
+        close(fd);
+        return strdup("");
+    }
+    if (start > 0)
+        (void)lseek(fd, start, SEEK_SET);
+    size_t got = 0;
+    while (got < want) {
+        ssize_t n = read(fd, raw + got, want - got);
+        if (n <= 0)
+            break;
+        got += (size_t)n;
+    }
+    close(fd);
+    raw[got] = '\0';
+    char *slice = raw;
+    if (start > 0) {
+        char *nl = strchr(raw, '\n');
+        if (nl)
+            slice = nl + 1;
+    }
+    char *esc = kc_json_escape(slice);
+    free(raw);
+    return esc ? esc : strdup("");
+}
+
+static char *build_diagnostic_bundle_json(struct daemon_ipc_state *st, int64_t id,
+                                          bool include_id) {
+    kaal_tbw_snapshot_t tbw;
+    kaal_tbw_snapshot(&st->ctx->tbw, &tbw);
+    char fc_path[PATH_MAX] = {0};
+    bool has_fc = kc_find_freshclam(fc_path);
+    char *esc_hook = kc_json_escape(st->plat_caps.backend_summary);
+    char *esc_upd = kc_json_escape(st->last_update_status);
+    char *esc_drv = kc_json_escape(tbw.drive_label);
+    char *esc_dev = kc_json_escape(tbw.device_name);
+    char *esc_rep = kc_json_escape(st->ctx->cfg.report);
+    char *esc_fc = kc_json_escape(has_fc ? fc_path : "");
+    char *esc_tail = read_report_tail_escaped(st->ctx->cfg.report, 32 * 1024);
+
+    size_t cap = 8192 + st->alert_count * 1200 + (esc_tail ? strlen(esc_tail) : 0);
+    char *buf = malloc(cap);
+    if (!buf) {
+        free(esc_hook);
+        free(esc_upd);
+        free(esc_drv);
+        free(esc_dev);
+        free(esc_rep);
+        free(esc_fc);
+        free(esc_tail);
+        return NULL;
+    }
+
+    size_t pos = 0;
+    if (include_id) {
+        pos += (size_t)snprintf(buf + pos, cap - pos,
+                                "{\"id\":%lld,\"ok\":true,\"bundle\":{", (long long)id);
+    } else {
+        pos += (size_t)snprintf(buf + pos, cap - pos, "{");
+    }
+
+    pos += (size_t)snprintf(
+        buf + pos, cap - pos,
+        "\"generated_unix\":%llu,\"version\":\"%s\",\"yara_backend\":\"%s\","
+        "\"hooks\":\"%s\",\"privileged\":%s,\"fanotify\":%s,\"ebpf\":%s,"
+        "\"freshclam_found\":%s,\"freshclam_path\":\"%s\","
+        "\"custom_feed_configured\":%s,\"quarantine_on_match\":%s,"
+        "\"last_update_unix\":%llu,\"last_update_status\":\"%s\","
+        "\"report_path\":\"%s\","
+        "\"counters\":{\"files\":%llu,\"malware\":%llu,\"review\":%llu,"
+        "\"gaps\":%llu,\"limits\":%llu,\"quarantined\":%llu},"
+        "\"tbw\":{\"drive_label\":\"%s\",\"device_name\":\"%s\","
+        "\"read_bytes\":%llu,\"write_bytes\":%llu,\"estimated_nand_bytes\":%llu,"
+        "\"tbw_consumed\":%.12f,\"rated_tbw_pct\":%.9f},\"alerts\":[",
+        (unsigned long long)time(NULL), KC_VERSION, kaal_yara_backend_name(),
+        esc_hook ? esc_hook : "", st->plat_caps.privileged ? "true" : "false",
+        st->plat_caps.fanotify_active ? "true" : "false",
+        st->plat_caps.ebpf_active ? "true" : "false", has_fc ? "true" : "false",
+        esc_fc ? esc_fc : "", st->feed_manifest_url[0] ? "true" : "false",
+        st->ctx->cfg.quarantine_on_match ? "true" : "false",
+        (unsigned long long)st->last_update_unix, esc_upd ? esc_upd : "",
+        esc_rep ? esc_rep : "", (unsigned long long)st->ctx->stats.files,
+        (unsigned long long)st->ctx->stats.malware, (unsigned long long)st->ctx->stats.review,
+        (unsigned long long)st->ctx->stats.gaps, (unsigned long long)st->ctx->stats.limits,
+        (unsigned long long)st->ctx->stats.quarantined, esc_drv ? esc_drv : "",
+        esc_dev ? esc_dev : "", (unsigned long long)tbw.read_bytes,
+        (unsigned long long)tbw.write_bytes, (unsigned long long)tbw.estimated_nand_bytes,
+        tbw.tbw_consumed, tbw.rated_tbw_pct);
+
+    size_t start = st->alert_count < MAX_RING_ALERTS ? 0 : st->alert_head;
+    for (size_t i = 0; i < st->alert_count && pos + 1024 < cap; ++i) {
+        size_t idx = (start + i) % MAX_RING_ALERTS;
+        const struct ipc_alert_item *it = &st->alerts[idx];
+        char *ec = kc_json_escape(it->code);
+        char *es = kc_json_escape(it->subject);
+        char *ed = kc_json_escape(it->detail);
+        pos += (size_t)snprintf(
+            buf + pos, cap - pos,
+            "%s{\"time_unix_ms\":%llu,\"level\":\"%s\",\"code\":\"%s\","
+            "\"subject\":\"%s\",\"detail\":\"%s\"}",
+            i ? "," : "", (unsigned long long)it->time_unix_ms, it->level, ec ? ec : "",
+            es ? es : "", ed ? ed : "");
+        free(ec);
+        free(es);
+        free(ed);
+    }
+    pos += (size_t)snprintf(buf + pos, cap - pos, "],\"report_tail_jsonl\":\"%s\"}%s",
+                            esc_tail ? esc_tail : "", include_id ? "}" : "\n");
+
+    free(esc_hook);
+    free(esc_upd);
+    free(esc_drv);
+    free(esc_dev);
+    free(esc_rep);
+    free(esc_fc);
+    free(esc_tail);
+    return buf;
 }
 
 static void on_platform_event(const kaal_event_t *evt, void *user_data) {
@@ -627,15 +775,18 @@ static char *ipc_rpc_handler(const char *request_json, void *user_data) {
         kaal_tbw_snapshot_t tbw;
         kaal_tbw_snapshot(&st->ctx->tbw, &tbw);
         char *esc_hook = kc_json_escape(st->plat_caps.backend_summary);
+        char *esc_upd = kc_json_escape(st->last_update_status);
         char *esc_drv = kc_json_escape(tbw.drive_label);
         char *esc_dev = kc_json_escape(tbw.device_name);
+        char *esc_rep = kc_json_escape(st->ctx->cfg.report);
         if (asprintf(
                 &reply,
                 "{\"id\":%lld,\"ok\":true,\"result\":{\"version\":\"%s\",\"scan_running\":%s,"
                 "\"scan_mode\":\"%s\",\"hooks\":\"%s\",\"privileged\":%s,\"fanotify\":%s,"
                 "\"ebpf\":%s,\"yara_backend\":\"%s\",\"files_scanned\":%llu,\"malware_matches\":%llu,"
                 "\"review_findings\":%llu,\"gaps\":%llu,\"quarantined\":%llu,"
-                "\"quarantine_on_match\":%s,\"last_update_unix\":%llu,\"last_update_status\":\"%s\","
+                "\"quarantine_on_match\":%s,\"custom_feed_configured\":%s,"
+                "\"last_update_unix\":%llu,\"last_update_status\":\"%s\",\"report_path\":\"%s\","
                 "\"tbw\":{\"drive_label\":\"%s\",\"device_name\":\"%s\",\"read_bytes\":%llu,"
                 "\"write_bytes\":%llu,\"estimated_nand_bytes\":%llu,\"tbw_consumed\":%.12f,"
                 "\"rated_tbw_pct\":%.9f}}}",
@@ -648,15 +799,18 @@ static char *ipc_rpc_handler(const char *request_json, void *user_data) {
                 (unsigned long long)st->ctx->stats.review, (unsigned long long)st->ctx->stats.gaps,
                 (unsigned long long)st->ctx->stats.quarantined,
                 st->ctx->cfg.quarantine_on_match ? "true" : "false",
-                (unsigned long long)st->last_update_unix, st->last_update_status,
-                esc_drv ? esc_drv : "", esc_dev ? esc_dev : "",
+                st->feed_manifest_url[0] ? "true" : "false",
+                (unsigned long long)st->last_update_unix, esc_upd ? esc_upd : "",
+                esc_rep ? esc_rep : "", esc_drv ? esc_drv : "", esc_dev ? esc_dev : "",
                 (unsigned long long)tbw.read_bytes, (unsigned long long)tbw.write_bytes,
                 (unsigned long long)tbw.estimated_nand_bytes, tbw.tbw_consumed,
                 tbw.rated_tbw_pct) < 0)
             reply = NULL;
         free(esc_hook);
+        free(esc_upd);
         free(esc_drv);
         free(esc_dev);
+        free(esc_rep);
     } else if (!strcmp(method, "scan.start")) {
         const char *mode = kaal_json_str(req, "mode", "quick");
         if (st->worker) {
@@ -688,15 +842,44 @@ static char *ipc_rpc_handler(const char *request_json, void *user_data) {
             for (size_t i = 0; i < st->alert_count && pos + 1024 < cap; ++i) {
                 size_t idx = (start + i) % MAX_RING_ALERTS;
                 const struct ipc_alert_item *it = &st->alerts[idx];
+                char *ec = kc_json_escape(it->code);
+                char *es = kc_json_escape(it->subject);
+                char *ed = kc_json_escape(it->detail);
                 pos += (size_t)snprintf(
                     buf + pos, cap - pos,
                     "%s{\"time_unix_ms\":%llu,\"level\":\"%s\",\"code\":\"%s\","
                     "\"subject\":\"%s\",\"detail\":\"%s\"}",
-                    i ? "," : "", (unsigned long long)it->time_unix_ms, it->level, it->code,
-                    it->subject, it->detail);
+                    i ? "," : "", (unsigned long long)it->time_unix_ms, it->level, ec ? ec : "",
+                    es ? es : "", ed ? ed : "");
+                free(ec);
+                free(es);
+                free(ed);
             }
             snprintf(buf + pos, cap - pos, "]}");
             reply = buf;
+        }
+    } else if (!strcmp(method, "alerts.clear")) {
+        st->alert_head = 0;
+        st->alert_count = 0;
+        if (asprintf(&reply, "{\"id\":%lld,\"ok\":true}", (long long)id) < 0)
+            reply = NULL;
+    } else if (!strcmp(method, "alerts.dismiss")) {
+        int64_t idx = kaal_json_int(req, "index", -1);
+        if (idx < 0 || (size_t)idx >= st->alert_count) {
+            if (asprintf(&reply, "{\"id\":%lld,\"ok\":false,\"error\":\"invalid_index\"}",
+                         (long long)id) < 0)
+                reply = NULL;
+        } else {
+            size_t start = st->alert_count < MAX_RING_ALERTS ? 0 : st->alert_head;
+            for (size_t i = (size_t)idx; i + 1 < st->alert_count; ++i) {
+                size_t dst = (start + i) % MAX_RING_ALERTS;
+                size_t src = (start + i + 1) % MAX_RING_ALERTS;
+                st->alerts[dst] = st->alerts[src];
+            }
+            --st->alert_count;
+            st->alert_head = (start + st->alert_count) % MAX_RING_ALERTS;
+            if (asprintf(&reply, "{\"id\":%lld,\"ok\":true}", (long long)id) < 0)
+                reply = NULL;
         }
     } else if (!strcmp(method, "quarantine.list")) {
         kaal_quarantine_entry_t *entries = NULL;
@@ -740,22 +923,62 @@ static char *ipc_rpc_handler(const char *request_json, void *user_data) {
                      ok ? "true" : "false", ok ? "" : qerr) < 0)
             reply = NULL;
     } else if (!strcmp(method, "updater.run")) {
-        kaal_updater_cfg_t ucfg;
-        kaal_updater_default_cfg(&ucfg, st->ctx->cfg.state);
-        kaal_updater_result_t ures;
-        bool ok = kaal_updater_run_once(st->ctx, &ucfg, &st->ctx->tbw, &ures);
-        st->last_update_unix = ures.timestamp_unix;
-        snprintf(st->last_update_status, sizeof(st->last_update_status), "%.63s",
-                 ok ? "verified" : ures.last_error);
+        const char *req_url = kaal_json_str(req, "manifest_url", "");
+        const char *req_key = kaal_json_str(req, "pubkey", "");
+        if (req_url && *req_url)
+            snprintf(st->feed_manifest_url, sizeof(st->feed_manifest_url), "%s", req_url);
+        if (req_key && *req_key)
+            snprintf(st->feed_pubkey_hex, sizeof(st->feed_pubkey_hex), "%s", req_key);
+
+        st->last_update_unix = (uint64_t)time(NULL);
+        bool ok = false;
+        if (st->feed_manifest_url[0]) {
+            kaal_updater_cfg_t ucfg;
+            kaal_updater_default_cfg(&ucfg, st->ctx->cfg.state);
+            snprintf(ucfg.feed_manifest_url, sizeof(ucfg.feed_manifest_url), "%s",
+                     st->feed_manifest_url);
+            snprintf(ucfg.trusted_pubkey_hex, sizeof(ucfg.trusted_pubkey_hex), "%s",
+                     st->feed_pubkey_hex);
+            kaal_updater_result_t ures;
+            ok = kaal_updater_run_once(st->ctx, &ucfg, &st->ctx->tbw, &ures);
+            snprintf(st->last_update_status, sizeof(st->last_update_status), "%s",
+                     ok ? "Custom HTTPS feed verified (Ed25519 + SHA-256)" : ures.last_error);
+        } else {
+            char fc_path[PATH_MAX] = {0};
+            if (kc_find_freshclam(fc_path)) {
+                snprintf(st->last_update_status, sizeof(st->last_update_status),
+                         "ClamAV uses %s; custom HTTPS feed not configured", fc_path);
+                ok = true;
+            } else {
+                snprintf(st->last_update_status, sizeof(st->last_update_status),
+                         "freshclam not found; install clamav or set custom feed URL");
+                ok = false;
+            }
+        }
+        char *esc_upd = kc_json_escape(st->last_update_status);
         if (asprintf(&reply, "{\"id\":%lld,\"ok\":%s,\"status\":\"%s\"}", (long long)id,
-                     ok ? "true" : "false", st->last_update_status) < 0)
+                     ok ? "true" : "false", esc_upd ? esc_upd : "") < 0)
             reply = NULL;
+        free(esc_upd);
+    } else if (!strcmp(method, "logs.export")) {
+        reply = build_diagnostic_bundle_json(st, id, true);
     } else if (!strcmp(method, "config.set")) {
         if (kaal_json_get(req, "quarantine_on_match"))
             st->ctx->cfg.quarantine_on_match = kaal_json_bool(req, "quarantine_on_match", false);
         if (kaal_json_get(req, "update_interval"))
             st->ctx->cfg.update_interval =
                 (unsigned)kaal_json_int(req, "update_interval", st->ctx->cfg.update_interval);
+        if (kaal_json_get(req, "manifest_url"))
+            snprintf(st->feed_manifest_url, sizeof(st->feed_manifest_url), "%s",
+                     kaal_json_str(req, "manifest_url", ""));
+        if (kaal_json_get(req, "pubkey"))
+            snprintf(st->feed_pubkey_hex, sizeof(st->feed_pubkey_hex), "%s",
+                     kaal_json_str(req, "pubkey", ""));
+        if (kaal_json_get(req, "last_update_status")) {
+            st->last_update_unix = (uint64_t)time(NULL);
+            snprintf(st->last_update_status, sizeof(st->last_update_status), "%s",
+                     kaal_json_str(req, "last_update_status", ""));
+        }
         if (asprintf(&reply, "{\"id\":%lld,\"ok\":true}", (long long)id) < 0)
             reply = NULL;
     } else {
@@ -819,6 +1042,34 @@ int main(int argc, char **argv) {
     if (parsed) {
         free(c);
         return parsed > 0 ? 0 : 2;
+    }
+    if (c->cfg.export_logs_path) {
+        kaal_tbw_init(&c->tbw, c->cfg.scan_path_count ? c->cfg.scan_paths[0] : "/", c->cfg.state,
+                      c->cfg.ssd_rated_tbw_tb, c->cfg.ssd_session_budget_mb);
+        struct daemon_ipc_state tmp;
+        memset(&tmp, 0, sizeof(tmp));
+        tmp.ctx = c;
+        snprintf(tmp.last_update_status, sizeof(tmp.last_update_status), "cli-snapshot");
+        (void)kaal_plat_init(c, &tmp.plat_caps);
+        char *bundle = build_diagnostic_bundle_json(&tmp, 0, false);
+        kaal_plat_shutdown();
+        int out_fd = open(c->cfg.export_logs_path,
+                          O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+        if (out_fd < 0 || !bundle || !kc_write_all(out_fd, bundle, strlen(bundle)) ||
+            fsync(out_fd) < 0) {
+            fprintf(stderr, "kaalclamav: cannot export logs to %s: %s\n", c->cfg.export_logs_path,
+                    out_fd < 0 ? strerror(errno) : "write failed");
+            if (out_fd >= 0)
+                close(out_fd);
+            free(bundle);
+            free(c);
+            return 2;
+        }
+        close(out_fd);
+        free(bundle);
+        printf("Diagnostic log bundle written to %s\n", c->cfg.export_logs_path);
+        free(c);
+        return 0;
     }
     if (c->cfg.quarantine_list || c->cfg.quarantine_restore_id || c->cfg.quarantine_delete_id) {
         int qr = handle_quarantine_cli(&c->cfg);

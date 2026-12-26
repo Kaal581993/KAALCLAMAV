@@ -1,28 +1,49 @@
 #include "MainWindow.h"
 #include <QApplication>
+#include <QClipboard>
+#include <QCoreApplication>
 #include <QDateTime>
+#include <QDesktopServices>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QDir>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QFormLayout>
 #include <QFrame>
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QMessageBox>
+#include <QSaveFile>
+#include <QStandardPaths>
+#include <QUrl>
 #include <QVBoxLayout>
+
+#ifdef Q_OS_UNIX
+#include <unistd.h>
+#endif
 
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     setWindowTitle("KAALCLAMAV Security Suite");
-    resize(1160, 740);
+    resize(1180, 760);
     applyDarkTheme();
     setupUi();
 
-    connect(&m_ipc, &IpcClient::alertReceived, this, [this](const QJsonObject &) {
+    connect(&m_ipc, &IpcClient::alertReceived, this, [this](const QJsonObject &evt) {
+        appendLog(QString("[%1] %2: %3 — %4")
+                      .arg(evt["level"].toString(), evt["code"].toString(),
+                           evt["subject"].toString(), evt["detail"].toString()));
         refreshStatus();
     });
     connect(&m_pollTimer, &QTimer::timeout, this, &MainWindow::refreshStatus);
     m_pollTimer.start(1500);
 
     m_ipc.ensureDaemonRunning();
+    appendLog("KAALCLAMAV UI initialized; connected to local daemon IPC.");
     refreshStatus();
     refreshQuarantine();
 }
@@ -66,6 +87,13 @@ void MainWindow::applyDarkTheme() {
             color: #58a6ff;
             font-weight: 700;
         }
+        QLineEdit, QPlainTextEdit {
+            background-color: #0d1117;
+            border: 1px solid #30363d;
+            border-radius: 6px;
+            padding: 6px 8px;
+            color: #e6edf3;
+        }
         QPushButton {
             background-color: #21262d;
             border: 1px solid #30363d;
@@ -91,7 +119,7 @@ void MainWindow::applyDarkTheme() {
             border: 1px solid #30363d;
             border-radius: 6px;
             text-align: center;
-            height: 20px;
+            height: 22px;
         }
         QProgressBar::chunk {
             background-color: #2f81f7;
@@ -112,6 +140,40 @@ void MainWindow::applyDarkTheme() {
             font-weight: 700;
         }
     )");
+}
+
+void MainWindow::appendLog(const QString &line) {
+    QString stamped =
+        QString("%1  %2").arg(QDateTime::currentDateTime().toString("hh:mm:ss"), line.trimmed());
+    m_sessionLogs.append(stamped);
+    while (m_sessionLogs.size() > 500)
+        m_sessionLogs.removeFirst();
+    if (m_logView)
+        m_logView->appendPlainText(stamped);
+}
+
+QString MainWindow::findUpdaterBinary() const {
+    QString appDir = QCoreApplication::applicationDirPath();
+    QStringList candidates = {
+        appDir + "/kaal-updater",
+        appDir + "/../kaal-updater",
+        QDir::currentPath() + "/build/kaal-updater",
+        QDir::currentPath() + "/kaal-updater",
+        QStandardPaths::findExecutable("kaal-updater"),
+    };
+    for (const QString &c : candidates) {
+        if (!c.isEmpty() && QFileInfo::exists(c) && QFileInfo(c).isExecutable())
+            return c;
+    }
+    return QString();
+}
+
+QString MainWindow::defaultStateDir() const {
+#ifdef Q_OS_UNIX
+    if (geteuid() == 0)
+        return QStringLiteral("/var/lib/kaalclam");
+#endif
+    return QDir::homePath() + QStringLiteral("/.local/share/kaalclam");
 }
 
 void MainWindow::setupUi() {
@@ -205,10 +267,11 @@ QWidget *MainWindow::buildDashboardPage() {
     m_tbwDriveVal = new QLabel("Storage Target: probing...");
     m_tbwDriveVal->setStyleSheet("font-weight:700; color:#79c0ff;");
     m_tbwMetricsVal = new QLabel("Read: 0 MiB (0 TBW wear) | Write: 0 MiB | Consumed: 0.000000 TBW");
+    m_tbwMetricsVal->setWordWrap(true);
     m_tbwWearBar = new QProgressBar();
     m_tbwWearBar->setRange(0, 10000);
     m_tbwWearBar->setValue(0);
-    m_tbwWearBar->setFormat("Session TBW Budget / Rated Wear: %p%");
+    m_tbwWearBar->setFormat("Rated TBW Wear: %p%");
     tbwLay->addWidget(m_tbwDriveVal);
     tbwLay->addWidget(m_tbwMetricsVal);
     tbwLay->addWidget(m_tbwWearBar);
@@ -219,6 +282,7 @@ QWidget *MainWindow::buildDashboardPage() {
     quickBtn->setObjectName("primaryBtn");
     auto *appsBtn = new QPushButton("Scan Installed Apps");
     auto *updBtn = new QPushButton("Update Signatures Now");
+    auto *logsBtn = new QPushButton("Send Logs...");
     connect(quickBtn, &QPushButton::clicked, this, [this]() {
         m_navList->setCurrentRow(1);
         startScanMode("quick");
@@ -228,9 +292,11 @@ QWidget *MainWindow::buildDashboardPage() {
         startScanMode("apps");
     });
     connect(updBtn, &QPushButton::clicked, this, &MainWindow::runUpdater);
+    connect(logsBtn, &QPushButton::clicked, this, &MainWindow::openSendLogsDialog);
     actions->addWidget(quickBtn);
     actions->addWidget(appsBtn);
     actions->addWidget(updBtn);
+    actions->addWidget(logsBtn);
     actions->addStretch();
     lay->addLayout(actions);
     lay->addStretch();
@@ -241,7 +307,7 @@ QWidget *MainWindow::buildScansPage() {
     auto *page = new QWidget();
     auto *lay = new QVBoxLayout(page);
     lay->setContentsMargins(24, 24, 24, 24);
-    lay->setSpacing(16);
+    lay->setSpacing(14);
 
     auto *title = new QLabel("System & Installed Application Scans");
     title->setStyleSheet("font-size:20px; font-weight:700;");
@@ -268,7 +334,7 @@ QWidget *MainWindow::buildScansPage() {
 
     auto *progBox = new QGroupBox("Live Scan Execution");
     auto *pLay = new QVBoxLayout(progBox);
-    m_scanStatusLabel = new QLabel("Idle — select a scan mode above.");
+    m_scanStatusLabel = new QLabel("Ready — select a scan mode above.");
     m_scanProgress = new QProgressBar();
     m_scanProgress->setRange(0, 100);
     m_scanProgress->setValue(0);
@@ -280,12 +346,25 @@ QWidget *MainWindow::buildScansPage() {
         "• Quick Scan inspects startup entries, /tmp, /dev/shm, /usr/local/bin, MCP/agentic "
         "harnesses, and live processes.\n"
         "• Installed Apps Scan enumerates dpkg/rpm/pacman/flatpak/snap (Linux), "
-        "Uninstall/Winget (Windows), and /Applications (macOS).\n"
+        "Uninstall registry (Windows), and /Applications (macOS).\n"
         "• Full System Scan runs multi-threaded ClamAV + YARA scanning while metering SSD TBW "
         "consumption.");
+    note->setWordWrap(true);
     note->setStyleSheet("color:#8b949e; line-height:1.4;");
     lay->addWidget(note);
-    lay->addStretch();
+
+    auto *logHdr = new QHBoxLayout();
+    logHdr->addWidget(new QLabel("Live Activity & Updater Log:"));
+    logHdr->addStretch();
+    auto *sendLogsBtn = new QPushButton("Send / Export Logs...");
+    connect(sendLogsBtn, &QPushButton::clicked, this, &MainWindow::openSendLogsDialog);
+    logHdr->addWidget(sendLogsBtn);
+    lay->addLayout(logHdr);
+
+    m_logView = new QPlainTextEdit();
+    m_logView->setReadOnly(true);
+    m_logView->setStyleSheet("font-family: monospace; font-size: 12px;");
+    lay->addWidget(m_logView, 1);
     return page;
 }
 
@@ -293,23 +372,41 @@ QWidget *MainWindow::buildAlertsQuarantinePage() {
     auto *page = new QWidget();
     auto *lay = new QVBoxLayout(page);
     lay->setContentsMargins(24, 24, 24, 24);
-    lay->setSpacing(14);
+    lay->setSpacing(12);
 
     auto *title = new QLabel("Real-Time Alerts & Quarantine Vault");
     title->setStyleSheet("font-size:20px; font-weight:700;");
     lay->addWidget(title);
 
+    lay->addWidget(new QLabel("Recent Security Findings & Kernel Events:"));
     m_alertsTable = new QTableWidget(0, 4);
     m_alertsTable->setHorizontalHeaderLabels({"Level", "Code", "Subject", "Detail"});
     m_alertsTable->horizontalHeader()->setStretchLastSection(true);
-    lay->addWidget(new QLabel("Recent Security Findings & Kernel Events:"));
+    m_alertsTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_alertsTable->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_alertsTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
     lay->addWidget(m_alertsTable, 1);
 
-    lay->addWidget(new QLabel("Quarantine Vault (Encrypted/XOR-Sealed & Non-Executable):"));
+    auto *aBtns = new QHBoxLayout();
+    auto *dismissBtn = new QPushButton("Dismiss Selected Alert");
+    auto *clearBtn = new QPushButton("Clear All Alerts");
+    auto *exportBtn = new QPushButton("Send Logs...");
+    connect(dismissBtn, &QPushButton::clicked, this, &MainWindow::dismissSelectedAlert);
+    connect(clearBtn, &QPushButton::clicked, this, &MainWindow::clearAllAlerts);
+    connect(exportBtn, &QPushButton::clicked, this, &MainWindow::openSendLogsDialog);
+    aBtns->addWidget(dismissBtn);
+    aBtns->addWidget(clearBtn);
+    aBtns->addWidget(exportBtn);
+    aBtns->addStretch();
+    lay->addLayout(aBtns);
+
+    lay->addWidget(new QLabel("Quarantine Vault (XOR-Sealed & Non-Executable; Opt-In):"));
     m_quarantineTable = new QTableWidget(0, 4);
     m_quarantineTable->setHorizontalHeaderLabels({"ID", "Original Path", "Rule", "SHA-256"});
     m_quarantineTable->horizontalHeader()->setStretchLastSection(true);
     m_quarantineTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_quarantineTable->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_quarantineTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
     lay->addWidget(m_quarantineTable, 1);
 
     auto *qBtns = new QHBoxLayout();
@@ -339,14 +436,31 @@ QWidget *MainWindow::buildUpdaterSettingsPage() {
     title->setStyleSheet("font-size:20px; font-weight:700;");
     lay->addWidget(title);
 
-    auto *updBox = new QGroupBox("kaal-updater (HTTPS + Ed25519 + SHA-256 Atomic Swap)");
+    auto *updBox = new QGroupBox("kaal-updater (freshclam + Optional Ed25519 HTTPS Feed)");
     auto *uLay = new QVBoxLayout(updBox);
-    m_updaterResultLabel = new QLabel("Ready to check ClamAV, YARA, and Agentic/Spyware IOC feeds.");
+    m_updaterResultLabel = new QLabel(
+        "Official ClamAV signatures update via freshclam (user-local config supported).");
+    m_updaterResultLabel->setWordWrap(true);
+    auto *updForm = new QFormLayout();
+    m_editManifestUrl = new QLineEdit();
+    m_editManifestUrl->setPlaceholderText("Optional: https://your-host/feeds/manifest.json");
+    m_editPubkeyHex = new QLineEdit();
+    m_editPubkeyHex->setPlaceholderText("Optional: 64-char Ed25519 public key hex");
+    updForm->addRow("Custom HTTPS Feed URL:", m_editManifestUrl);
+    updForm->addRow("Ed25519 Public Key:", m_editPubkeyHex);
+    uLay->addLayout(updForm);
+    uLay->addWidget(m_updaterResultLabel);
+
+    auto *uBtns = new QHBoxLayout();
     auto *updBtn = new QPushButton("Check && Update Feeds Now");
     updBtn->setObjectName("primaryBtn");
+    auto *logsBtn = new QPushButton("Send / Export Logs...");
     connect(updBtn, &QPushButton::clicked, this, &MainWindow::runUpdater);
-    uLay->addWidget(m_updaterResultLabel);
-    uLay->addWidget(updBtn, 0, Qt::AlignLeft);
+    connect(logsBtn, &QPushButton::clicked, this, &MainWindow::openSendLogsDialog);
+    uBtns->addWidget(updBtn);
+    uBtns->addWidget(logsBtn);
+    uBtns->addStretch();
+    uLay->addLayout(uBtns);
     lay->addWidget(updBox);
 
     auto *setBox = new QGroupBox("Protection Policy");
@@ -381,6 +495,8 @@ void MainWindow::refreshStatus() {
     }
     QJsonObject res = resp["result"].toObject();
     bool scanning = res["scan_running"].toBool();
+    if (scanning)
+        m_scanEverStarted = true;
     m_statusBadge->setText(scanning ? "Scanning (" + res["scan_mode"].toString() + ")"
                                     : "Protected • Daemon Online");
     m_statusBadge->setStyleSheet(
@@ -400,15 +516,18 @@ void MainWindow::refreshStatus() {
     qint64 updTs = res["last_update_unix"].toInteger();
     QString updTime = updTs > 0
                           ? QDateTime::fromSecsSinceEpoch(updTs).toString("yyyy-MM-dd hh:mm:ss")
-                          : "Seeded / Local Rules";
-    m_updateVal->setText(
-        QString("Last Update: %1\nStatus: %2").arg(updTime, res["last_update_status"].toString()));
-    m_statsSummary->setText(QString("Files Scanned: %1\nMalware Alerts: %2 | Review: %3\nGaps: %4 | Quarantined: %5")
-                                .arg(res["files_scanned"].toInteger())
-                                .arg(res["malware_matches"].toInteger())
-                                .arg(res["review_findings"].toInteger())
-                                .arg(res["gaps"].toInteger())
-                                .arg(res["quarantined"].toInteger()));
+                          : "Managed by freshclam";
+    QString updStatus = res["last_update_status"].toString();
+    if (updStatus.isEmpty() || updStatus == "ready")
+        updStatus = "Ready (official ClamAV DBs via freshclam)";
+    m_updateVal->setText(QString("Last Update: %1\nStatus: %2").arg(updTime, updStatus));
+    m_statsSummary->setText(
+        QString("Files Scanned: %1\nMalware Alerts: %2 | Review: %3\nGaps: %4 | Quarantined: %5")
+            .arg(res["files_scanned"].toInteger())
+            .arg(res["malware_matches"].toInteger())
+            .arg(res["review_findings"].toInteger())
+            .arg(res["gaps"].toInteger())
+            .arg(res["quarantined"].toInteger()));
 
     QJsonObject tbw = res["tbw"].toObject();
     double readMiB = static_cast<double>(tbw["read_bytes"].toInteger()) / (1024.0 * 1024.0);
@@ -420,8 +539,8 @@ void MainWindow::refreshStatus() {
     m_tbwDriveVal->setText(QString("Detected Drive: %1 (%2)")
                                .arg(tbw["drive_label"].toString(), tbw["device_name"].toString()));
     m_tbwMetricsVal->setText(
-        QString("Read: %1 MiB (0 TBW wear)  |  Write: %2 MiB  |  Est. NAND: %3 MiB  |  "
-                "Consumed: %4 TBW (%5% of rated)")
+        QString("Read: %1 MiB (0 TBW wear)  |  Write: %2 MiB  |  Est. NAND: %3 MiB\n"
+                "Consumed: %4 TBW (%5% of rated TBW)")
             .arg(readMiB, 0, 'f', 2)
             .arg(writeMiB, 0, 'f', 3)
             .arg(nandMiB, 0, 'f', 3)
@@ -431,11 +550,10 @@ void MainWindow::refreshStatus() {
 
     if (scanning) {
         m_scanProgress->setRange(0, 0);
-        m_scanStatusLabel->setText(
-            QString("Running %1 scan... (%2 files scanned)")
-                .arg(res["scan_mode"].toString())
-                .arg(res["files_scanned"].toInteger()));
-    } else {
+        m_scanStatusLabel->setText(QString("Running %1 scan... (%2 files scanned)")
+                                       .arg(res["scan_mode"].toString())
+                                       .arg(res["files_scanned"].toInteger()));
+    } else if (m_scanEverStarted || res["files_scanned"].toInteger() > 0) {
         m_scanProgress->setRange(0, 100);
         m_scanProgress->setValue(100);
         m_scanStatusLabel->setText(
@@ -443,43 +561,217 @@ void MainWindow::refreshStatus() {
                 .arg(res["files_scanned"].toInteger())
                 .arg(res["malware_matches"].toInteger())
                 .arg(res["review_findings"].toInteger()));
+    } else {
+        m_scanProgress->setRange(0, 100);
+        m_scanProgress->setValue(0);
+        m_scanStatusLabel->setText("Ready — select a scan mode above.");
     }
 
     QJsonObject aresp = m_ipc.callSync("alerts.list", {}, 800);
     if (aresp["ok"].toBool()) {
         QJsonArray arr = aresp["alerts"].toArray();
-        m_alertsTable->setRowCount(arr.size());
-        for (int i = 0; i < arr.size(); ++i) {
-            QJsonObject it = arr[i].toObject();
-            m_alertsTable->setItem(i, 0, new QTableWidgetItem(it["level"].toString()));
-            m_alertsTable->setItem(i, 1, new QTableWidgetItem(it["code"].toString()));
-            m_alertsTable->setItem(i, 2, new QTableWidgetItem(it["subject"].toString()));
-            m_alertsTable->setItem(i, 3, new QTableWidgetItem(it["detail"].toString()));
+        QString sig = QString::fromUtf8(QJsonDocument(arr).toJson(QJsonDocument::Compact));
+        if (sig != m_lastAlertsSignature) {
+            int prevRow = m_alertsTable->currentRow();
+            m_lastAlertsSignature = sig;
+            m_alertsTable->setRowCount(arr.size());
+            for (int i = 0; i < arr.size(); ++i) {
+                QJsonObject it = arr[i].toObject();
+                m_alertsTable->setItem(i, 0, new QTableWidgetItem(it["level"].toString()));
+                m_alertsTable->setItem(i, 1, new QTableWidgetItem(it["code"].toString()));
+                m_alertsTable->setItem(i, 2, new QTableWidgetItem(it["subject"].toString()));
+                m_alertsTable->setItem(i, 3, new QTableWidgetItem(it["detail"].toString()));
+            }
+            if (prevRow >= 0 && prevRow < arr.size())
+                m_alertsTable->selectRow(prevRow);
         }
     }
 }
 
 void MainWindow::startScanMode(const QString &mode) {
+    m_scanEverStarted = true;
+    appendLog("Starting scan mode: " + mode);
     QJsonObject r = m_ipc.callSync("scan.start", QJsonObject{{"mode", mode}}, 1500);
     if (!r["ok"].toBool()) {
-        m_scanStatusLabel->setText("Scan start status: " + r["error"].toString());
+        QString err = r["error"].toString();
+        m_scanStatusLabel->setText("Scan start status: " + err);
+        appendLog("Scan start failed: " + err);
     } else {
         m_scanStatusLabel->setText("Started " + mode + " scan...");
+        appendLog("Daemon accepted " + mode + " scan.");
     }
     refreshStatus();
 }
 
 void MainWindow::cancelScan() {
+    appendLog("Cancelling active scan...");
     m_ipc.callSync("scan.cancel", {}, 1000);
     refreshStatus();
 }
 
 void MainWindow::runUpdater() {
-    m_updaterResultLabel->setText("Checking HTTPS signed feed manifest...");
-    QJsonObject r = m_ipc.callSync("updater.run", {}, 5000);
-    m_updaterResultLabel->setText(
-        r["ok"].toBool() ? "Update succeeded (Ed25519 + SHA-256 verified)."
-                         : "Updater status: " + r["status"].toString());
+    if (m_updaterProc && m_updaterProc->state() != QProcess::NotRunning) {
+        appendLog("Updater is already running.");
+        return;
+    }
+    QString bin = findUpdaterBinary();
+    QString manifestUrl = m_editManifestUrl ? m_editManifestUrl->text().trimmed() : QString();
+    QString pubkey = m_editPubkeyHex ? m_editPubkeyHex->text().trimmed() : QString();
+
+    if (bin.isEmpty()) {
+        QJsonObject params;
+        if (!manifestUrl.isEmpty())
+            params["manifest_url"] = manifestUrl;
+        if (!pubkey.isEmpty())
+            params["pubkey"] = pubkey;
+        QJsonObject r = m_ipc.callSync("updater.run", params, 5000);
+        QString status = r["status"].toString("kaal-updater binary not found");
+        m_updaterResultLabel->setText("Updater status: " + status);
+        appendLog("Updater status: " + status);
+        refreshStatus();
+        return;
+    }
+
+    if (!m_updaterProc) {
+        m_updaterProc = new QProcess(this);
+        m_updaterProc->setProcessChannelMode(QProcess::MergedChannels);
+        connect(m_updaterProc, &QProcess::readyReadStandardOutput, this, [this]() {
+            QString chunk = QString::fromUtf8(m_updaterProc->readAllStandardOutput());
+            m_updaterOutputBuf += chunk;
+            for (const QString &ln : chunk.split('\n', Qt::SkipEmptyParts))
+                appendLog("[updater] " + ln);
+        });
+        connect(m_updaterProc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+                [this](int exitCode, QProcess::ExitStatus) {
+                    QString summary =
+                        exitCode == 0
+                            ? "ClamAV / feed update completed successfully."
+                            : QString("Update finished with exit code %1 (check Activity Log).")
+                                  .arg(exitCode);
+                    m_updaterResultLabel->setText(summary);
+                    appendLog("[updater] " + summary);
+                    m_ipc.callSync("config.set", QJsonObject{{"last_update_status", summary}},
+                                   1000);
+                    refreshStatus();
+                });
+    }
+
+    m_updaterOutputBuf.clear();
+    QStringList args = {"--state-dir", defaultStateDir()};
+    if (!manifestUrl.isEmpty()) {
+        args << "--manifest-url" << manifestUrl;
+        if (!pubkey.isEmpty())
+            args << "--pubkey" << pubkey;
+    }
+    m_updaterResultLabel->setText("Running kaal-updater (freshclam + optional signed feed)...");
+    appendLog("Launching: " + bin + " " + args.join(' '));
+    m_updaterProc->start(bin, args);
+}
+
+void MainWindow::openSendLogsDialog() {
+    QJsonObject payload;
+    QJsonObject ipcResp = m_ipc.callSync("logs.export", {}, 3000);
+    if (ipcResp["ok"].toBool()) {
+        payload = ipcResp["bundle"].toObject();
+    } else {
+        payload["version"] = QStringLiteral(KAAL_UI_VERSION);
+        payload["ipc_error"] = ipcResp["error"].toString("offline");
+        payload["generated_unix"] = QDateTime::currentSecsSinceEpoch();
+    }
+    QJsonArray uiLogs;
+    for (const QString &ln : m_sessionLogs)
+        uiLogs.append(ln);
+    payload["ui_session_logs"] = uiLogs;
+
+    QByteArray pretty = QJsonDocument(payload).toJson(QJsonDocument::Indented);
+
+    QDialog dlg(this);
+    dlg.setWindowTitle("Send / Export Diagnostic Logs");
+    dlg.resize(760, 520);
+    auto *lay = new QVBoxLayout(&dlg);
+    auto *info = new QLabel(
+        "Review the diagnostic bundle below. Nothing is uploaded automatically — copy it, save "
+        "it as JSON, or attach it to a GitHub issue.");
+    info->setWordWrap(true);
+    lay->addWidget(info);
+
+    auto *preview = new QPlainTextEdit(&dlg);
+    preview->setReadOnly(true);
+    preview->setStyleSheet("font-family: monospace; font-size: 12px;");
+    preview->setPlainText(QString::fromUtf8(pretty));
+    lay->addWidget(preview, 1);
+
+    auto *btns = new QHBoxLayout();
+    auto *saveBtn = new QPushButton("Save Log Bundle (.json)");
+    saveBtn->setObjectName("primaryBtn");
+    auto *copyBtn = new QPushButton("Copy to Clipboard");
+    auto *ghBtn = new QPushButton("Open GitHub Issue");
+    auto *closeBtn = new QPushButton("Close");
+    btns->addWidget(saveBtn);
+    btns->addWidget(copyBtn);
+    btns->addWidget(ghBtn);
+    btns->addStretch();
+    btns->addWidget(closeBtn);
+    lay->addLayout(btns);
+
+    connect(saveBtn, &QPushButton::clicked, &dlg, [&]() {
+        QString defaultName =
+            QString("kaalclamav-logs-%1.json")
+                .arg(QDateTime::currentDateTime().toString("yyyyMMdd-hhmmss"));
+        QString path = QFileDialog::getSaveFileName(
+            &dlg, "Save KAALCLAMAV Diagnostic Logs",
+            QDir::homePath() + "/" + defaultName, "JSON Files (*.json)");
+        if (path.isEmpty())
+            return;
+        QSaveFile f(path);
+        if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate) || f.write(pretty) < 0 ||
+            !f.commit()) {
+            QMessageBox::warning(&dlg, "Save Failed", "Could not write log bundle to:\n" + path);
+            return;
+        }
+        appendLog("Diagnostic logs saved to " + path);
+        QMessageBox::information(&dlg, "Logs Saved", "Saved diagnostic bundle to:\n" + path);
+    });
+    connect(copyBtn, &QPushButton::clicked, &dlg, [&]() {
+        QApplication::clipboard()->setText(QString::fromUtf8(pretty));
+        QMessageBox::information(&dlg, "Copied", "Diagnostic log bundle copied to clipboard.");
+    });
+    connect(ghBtn, &QPushButton::clicked, &dlg, [&]() {
+        QDesktopServices::openUrl(
+            QUrl("https://github.com/Kaal581993/KAALCLAMAV/issues/new"));
+    });
+    connect(closeBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
+    dlg.exec();
+}
+
+void MainWindow::dismissSelectedAlert() {
+    int row = m_alertsTable->currentRow();
+    if (row < 0) {
+        QMessageBox::information(this, "No Alert Selected",
+                                 "Select a row in the Recent Security Findings table first.");
+        return;
+    }
+    QJsonObject r = m_ipc.callSync("alerts.dismiss", QJsonObject{{"index", row}}, 1500);
+    if (!r["ok"].toBool()) {
+        QMessageBox::warning(this, "Dismiss Failed",
+                             "Could not dismiss alert: " + r["error"].toString());
+        return;
+    }
+    m_lastAlertsSignature.clear();
+    refreshStatus();
+}
+
+void MainWindow::clearAllAlerts() {
+    if (m_alertsTable->rowCount() == 0)
+        return;
+    QJsonObject r = m_ipc.callSync("alerts.clear", {}, 1500);
+    if (!r["ok"].toBool()) {
+        QMessageBox::warning(this, "Clear Failed",
+                             "Could not clear alerts: " + r["error"].toString());
+        return;
+    }
+    m_lastAlertsSignature.clear();
+    appendLog("Cleared recent alerts list.");
     refreshStatus();
 }
 
@@ -500,25 +792,62 @@ void MainWindow::refreshQuarantine() {
 
 void MainWindow::restoreSelectedQuarantine() {
     int row = m_quarantineTable->currentRow();
-    if (row < 0)
+    if (row < 0) {
+        QMessageBox::information(
+            this, "No Quarantine Item Selected",
+            "Select an item in the Quarantine Vault table (bottom) to restore.\n"
+            "Items in the top table are read-only alerts/findings.");
         return;
+    }
     QString id = m_quarantineTable->item(row, 0)->text();
-    m_ipc.callSync("quarantine.restore", QJsonObject{{"quarantine_id", id}}, 2000);
+    QJsonObject r =
+        m_ipc.callSync("quarantine.restore", QJsonObject{{"quarantine_id", id}}, 2000);
+    if (!r["ok"].toBool()) {
+        QMessageBox::warning(this, "Restore Failed",
+                             "Could not restore " + id + ": " + r["error"].toString());
+        return;
+    }
+    appendLog("Restored quarantine item: " + id);
     refreshQuarantine();
 }
 
 void MainWindow::deleteSelectedQuarantine() {
     int row = m_quarantineTable->currentRow();
-    if (row < 0)
+    if (row < 0) {
+        QMessageBox::information(
+            this, "No Quarantine Item Selected",
+            "Select an item in the Quarantine Vault table (bottom) to delete permanently.\n\n"
+            "To remove findings from the top table, use 'Dismiss Selected Alert' or "
+            "'Clear All Alerts'.");
         return;
+    }
     QString id = m_quarantineTable->item(row, 0)->text();
-    m_ipc.callSync("quarantine.delete", QJsonObject{{"quarantine_id", id}}, 2000);
+    QString origPath = m_quarantineTable->item(row, 1)->text();
+    auto reply = QMessageBox::question(
+        this, "Confirm Permanent Deletion",
+        QString("Permanently delete quarantined item %1?\n%2").arg(id, origPath),
+        QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+    if (reply != QMessageBox::Yes)
+        return;
+    QJsonObject r = m_ipc.callSync("quarantine.delete", QJsonObject{{"quarantine_id", id}}, 2000);
+    if (!r["ok"].toBool()) {
+        QMessageBox::warning(this, "Delete Failed",
+                             "Could not delete " + id + ": " + r["error"].toString());
+        return;
+    }
+    appendLog("Permanently deleted quarantine item: " + id);
     refreshQuarantine();
 }
 
 void MainWindow::saveSettings() {
     QJsonObject params{{"quarantine_on_match", m_chkQuarantineOnMatch->isChecked()},
                        {"update_interval", m_spinUpdateHours->value() * 3600}};
-    m_ipc.callSync("config.set", params, 1000);
+    if (m_editManifestUrl)
+        params["manifest_url"] = m_editManifestUrl->text().trimmed();
+    if (m_editPubkeyHex)
+        params["pubkey"] = m_editPubkeyHex->text().trimmed();
+    QJsonObject r = m_ipc.callSync("config.set", params, 1000);
+    appendLog(r["ok"].toBool() ? "Settings applied."
+                               : "Settings save failed: " + r["error"].toString());
     refreshStatus();
 }

@@ -26,16 +26,35 @@ static bool run_freshclam_once(const kaal_updater_cfg_t *cfg) {
                         "/usr/bin, or PATH\n");
         return false;
     }
-    char *argv[] = {bin, "--stdout", NULL};
-    int rc = kc_run_child(bin, argv, -1, cfg->timeout_sec ? cfg->timeout_sec : 120, geteuid(),
+    char conf_path[PATH_MAX];
+    char opt_buf[PATH_MAX + 32];
+    bool use_conf = kc_path(conf_path, cfg->state_dir, "freshclam.conf") &&
+                    access(conf_path, R_OK) == 0;
+    int rc;
+    if (use_conf) {
+        snprintf(opt_buf, sizeof(opt_buf), "--config-file=%s", conf_path);
+        char *argv[] = {bin, opt_buf, "--stdout", NULL};
+        rc = kc_run_child(bin, argv, -1, cfg->timeout_sec ? cfg->timeout_sec : 120, geteuid(),
                           getegid());
-    printf("kaal-updater: freshclam (%s) exit_status=%d\n", bin, rc);
+    } else {
+        char *argv[] = {bin, "--stdout", NULL};
+        rc = kc_run_child(bin, argv, -1, cfg->timeout_sec ? cfg->timeout_sec : 120, geteuid(),
+                          getegid());
+    }
+    printf("kaal-updater: freshclam (%s%s) exit_status=%d\n", bin,
+           use_conf ? " with state freshclam.conf" : "", rc);
     return rc == 0;
 }
 
 int main(int argc, char **argv) {
     kaal_updater_cfg_t cfg;
-    kaal_updater_default_cfg(&cfg, "/var/lib/kaalclam");
+    char default_state[PATH_MAX] = "/var/lib/kaalclam";
+    if (geteuid() != 0) {
+        const char *home = getenv("HOME");
+        if (home && *home)
+            kc_path(default_state, home, ".local/share/kaalclam");
+    }
+    kaal_updater_default_cfg(&cfg, default_state);
     bool daemon_mode = false;
 
     static const struct option opts[] = {{"state-dir", required_argument, NULL, 's'},

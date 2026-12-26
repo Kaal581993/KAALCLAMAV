@@ -14,7 +14,7 @@
 #include <stdio.h>
 #include <sys/types.h>
 
-#define KC_VERSION "0.2.0"
+#define KC_VERSION "0.2.1"
 #define KC_MAX_PATHS 128
 #define KC_MAX_EXCLUDES 64
 #define KC_MAX_DEVICES 128
@@ -49,6 +49,7 @@ struct kc_config {
     size_t exclude_count;
     const char *baseline_create, *baseline_check;
     const char *quarantine_restore_id, *quarantine_restore_to, *quarantine_delete_id;
+    const char *export_logs_path;
     bool quarantine_list;
     uid_t desktop_uid;
 };

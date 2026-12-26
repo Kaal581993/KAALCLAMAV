@@ -11,6 +11,7 @@ add_executable(kaalclamav-ui
 )
 
 target_include_directories(kaalclamav-ui PRIVATE ${CMAKE_SOURCE_DIR}/include)
+target_compile_definitions(kaalclamav-ui PRIVATE KAAL_UI_VERSION="${PROJECT_VERSION}")
 target_link_libraries(kaalclamav-ui PRIVATE Qt6::Widgets Qt6::Network)
 
 install(TARGETS kaalclamav-ui RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

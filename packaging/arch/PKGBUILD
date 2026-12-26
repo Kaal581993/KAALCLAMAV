@@ -1,6 +1,6 @@
 # Maintainer: KAALCLAMAV Project <security@kaalclamav.org>
 pkgname=kaalclamav
-pkgver=0.2.0
+pkgver=0.2.1
 pkgrel=1
 pkgdesc="Cross-platform C17 antivirus, eBPF/kernel monitor, SSD TBW meter, and agentic threat suite"
 arch=('x86_64' 'aarch64')

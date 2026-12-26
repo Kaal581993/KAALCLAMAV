@@ -59,7 +59,7 @@ brew install Kaal581993/tap/kaalclamav
 ### Linux (GitHub Releases / Nix / Source)
 ```sh
 # Debian / Ubuntu (.deb from GitHub Releases)
-curl -fsSL https://github.com/Kaal581993/KAALCLAMAV/releases/latest/download/kaalclamav-0.2.0-Linux.deb -o kaalclamav.deb && sudo apt install ./kaalclamav.deb
+curl -fsSL https://github.com/Kaal581993/KAALCLAMAV/releases/latest/download/kaalclamav-0.2.1-Linux.deb -o kaalclamav.deb && sudo apt install ./kaalclamav.deb
 
 # Nix Flake
 nix run github:Kaal581993/KAALCLAMAV

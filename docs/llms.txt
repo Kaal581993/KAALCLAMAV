@@ -6,7 +6,7 @@
 - Repository: https://github.com/Kaal581993/KAALCLAMAV
 - Website: https://kaal581993.github.io/KAALCLAMAV/
 - License: GNU GPL-2.0-or-later (with OpenSSL linking exception)
-- Version: 0.2.0
+- Version: 0.2.1
 - Languages: C17 core engine & platform adapters; Qt6 C++17 decoupled UI over local JSON-RPC IPC
 
 ## Key Capabilities
