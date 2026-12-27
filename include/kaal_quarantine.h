@@ -32,6 +32,11 @@ bool kaal_quarantine_restore(const char *state_dir, const char *id, const char *
                              kaal_tbw_tracker_t *tbw, char *err, size_t err_sz);
 bool kaal_quarantine_delete(const char *state_dir, const char *id, char *err, size_t err_sz);
 
+/* Defensive local process-tree containment (never acts on PID/PGID <= 1 or self). */
+bool kaal_contain_freeze_pgid(uint64_t pgid, char *err, size_t err_sz);
+bool kaal_contain_resume_pgid(uint64_t pgid, char *err, size_t err_sz);
+bool kaal_contain_terminate_pgid(uint64_t pgid, char *err, size_t err_sz);
+
 #ifdef __cplusplus
 }
 #endif

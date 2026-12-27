@@ -3,7 +3,9 @@
 #include "kaal_quarantine.h"
 #include "kaal_rules.h"
 #include "kaalclam.h"
+#ifdef KAAL_HAVE_CLAMAV
 #include <clamav.h>
+#endif
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -22,11 +24,18 @@ enum kc_scan_class kc_scan_classify(int result, bool matched, const char *signat
                                        strlen("Heuristics.Limits.Exceeded."));
     if (matched && !limit)
         return KC_SCAN_MATCH;
+#ifdef KAAL_HAVE_CLAMAV
     if (limit || result == CL_ETIMEOUT || result == CL_EMAXSIZE || result == CL_EMAXREC ||
         result == CL_EMAXFILES)
         return KC_SCAN_LIMIT;
     if (result != CL_SUCCESS && result != CL_CLEAN)
         return KC_SCAN_ERROR;
+#else
+    if (limit)
+        return KC_SCAN_LIMIT;
+    if (result != 0)
+        return KC_SCAN_ERROR;
+#endif
     return KC_SCAN_CLEAN;
 }
 struct scan_context {
@@ -37,7 +46,7 @@ struct scan_context {
 static void record_alert(struct scan_context *s, const char *name) {
     if (!s || !name)
         return;
-    if (kc_scan_classify(CL_SUCCESS, true, name) == KC_SCAN_LIMIT) {
+    if (kc_scan_classify(0, true, name) == KC_SCAN_LIMIT) {
         ++s->limits;
         ++s->c->stats.limits;
         kc_emit(s->c, KC_GAP, "av.scan_limit", s->path,
@@ -54,6 +63,7 @@ static void record_alert(struct scan_context *s, const char *name) {
                 name, heuristic);
     }
 }
+#ifdef KAAL_HAVE_CLAMAV
 #if CLAMAV_VERSION_NUM >= 0x010500
 static cl_error_t alert_callback(cl_scan_layer_t *layer, void *opaque) {
     const char *name = NULL;
@@ -399,6 +409,7 @@ static void signature_age(struct kc_context *c, const char *db) {
         kc_emit(c, KC_GAP, "av.database_age_unavailable", db,
                 "Daily database header is unavailable; freshness cannot be established.");
 }
+#endif
 struct scan_walk {
     struct kc_context *c;
     struct cl_engine *engine;
@@ -464,30 +475,38 @@ static void scan_fd(struct scan_walk *w, int fd, const char *path) {
     kaal_tbw_record_read(&c->tbw, (uint64_t)before.st_size);
     pthread_mutex_unlock(&w->lock);
     struct scan_context sc = {.c = c, .path = path};
-    struct cl_scan_options options = {0};
-    options.general = CL_SCAN_GENERAL_ALLMATCHES | CL_SCAN_GENERAL_HEURISTICS;
-    options.parse = CL_SCAN_PARSE_ARCHIVE | CL_SCAN_PARSE_ELF | CL_SCAN_PARSE_PE |
-                    CL_SCAN_PARSE_PDF | CL_SCAN_PARSE_XMLDOCS | CL_SCAN_PARSE_MAIL |
-                    CL_SCAN_PARSE_OLE2 | CL_SCAN_PARSE_HTML | CL_SCAN_PARSE_ONENOTE;
-    options.heuristic = CL_SCAN_HEURISTIC_EXCEEDS_MAX;
     const char *signature = NULL;
     bool matched = false;
-    int result;
+    int result = 0;
     uint64_t scanned_bytes = 0;
+#ifdef KAAL_HAVE_CLAMAV
+    if (w->engine) {
+        struct cl_scan_options options = {0};
+        options.general = CL_SCAN_GENERAL_ALLMATCHES | CL_SCAN_GENERAL_HEURISTICS;
+        options.parse = CL_SCAN_PARSE_ARCHIVE | CL_SCAN_PARSE_ELF | CL_SCAN_PARSE_PE |
+                        CL_SCAN_PARSE_PDF | CL_SCAN_PARSE_XMLDOCS | CL_SCAN_PARSE_MAIL |
+                        CL_SCAN_PARSE_OLE2 | CL_SCAN_PARSE_HTML | CL_SCAN_PARSE_ONENOTE;
+        options.heuristic = CL_SCAN_HEURISTIC_EXCEEDS_MAX;
 #if CLAMAV_VERSION_NUM >= 0x010500
-    cl_verdict_t verdict = CL_VERDICT_NOTHING_FOUND;
-    result = cl_scandesc_ex(fd, path, &verdict, &signature, &scanned_bytes, w->engine, &options,
-                            &sc, NULL, NULL, NULL, NULL, NULL);
-    matched = verdict == CL_VERDICT_STRONG_INDICATOR || verdict == CL_VERDICT_POTENTIALLY_UNWANTED;
+        cl_verdict_t verdict = CL_VERDICT_NOTHING_FOUND;
+        result = cl_scandesc_ex(fd, path, &verdict, &signature, &scanned_bytes, w->engine, &options,
+                                &sc, NULL, NULL, NULL, NULL, NULL);
+        matched = verdict == CL_VERDICT_STRONG_INDICATOR || verdict == CL_VERDICT_POTENTIALLY_UNWANTED;
 #else
-    unsigned long blocks = 0;
-    result = cl_scandesc_callback(fd, path, &signature, &blocks, w->engine, &options, &sc);
-    scanned_bytes = (uint64_t)blocks * CL_COUNT_PRECISION;
-    matched = result == CL_VIRUS;
+        unsigned long blocks = 0;
+        result = cl_scandesc_callback(fd, path, &signature, &blocks, w->engine, &options, &sc);
+        scanned_bytes = (uint64_t)blocks * CL_COUNT_PRECISION;
+        matched = result == CL_VIRUS;
+#endif
+    }
 #endif
     enum kc_scan_class classification = kc_scan_classify(result, matched, signature);
+#ifdef KAAL_HAVE_CLAMAV
     enum kc_scan_class coverage =
         kc_scan_classify(result == CL_VIRUS ? CL_SUCCESS : result, false, NULL);
+#else
+    enum kc_scan_class coverage = kc_scan_classify(result, false, NULL);
+#endif
     if (classification == KC_SCAN_MATCH && !sc.matches)
         record_alert(&sc, signature ? signature : "Unnamed.ClamAV.Match");
     if (w->yara && kaal_yara_scan_file(w->yara, path, c) > 0)
@@ -505,12 +524,20 @@ static void scan_fd(struct scan_walk *w, int fd, const char *path) {
     }
     if ((classification == KC_SCAN_LIMIT || coverage == KC_SCAN_LIMIT) && !sc.limits) {
         ++c->stats.limits;
+#ifdef KAAL_HAVE_CLAMAV
         kc_emit(c, KC_GAP, "av.scan_limit", path,
                 "Engine result=%s; coverage incomplete, not a malware identification.",
                 cl_strerror((cl_error_t)result));
-    } else if (classification == KC_SCAN_ERROR || coverage == KC_SCAN_ERROR)
+#else
+        kc_emit(c, KC_GAP, "av.scan_limit", path, "Standalone scan limit reached.");
+#endif
+    } else if (classification == KC_SCAN_ERROR || coverage == KC_SCAN_ERROR) {
+#ifdef KAAL_HAVE_CLAMAV
         kc_emit(c, KC_GAP, "av.scan_error", path, "%s", cl_strerror((cl_error_t)result));
-    else if (classification == KC_SCAN_CLEAN && !sc.matches && !sc.limits)
+#else
+        kc_emit(c, KC_GAP, "av.scan_error", path, "result=%d", result);
+#endif
+    } else if (classification == KC_SCAN_CLEAN && !sc.matches && !sc.limits)
         kc_emit(c, KC_INFO, "av.no_signature_match", path,
                 "file_bytes=%llu engine_scanned_bytes=%llu. No match within configured "
                 "scope/limits; not a guarantee of a clean file or system.",
@@ -715,6 +742,7 @@ int kc_av_worker(struct kc_context *c, int statsfd) {
     kaal_yara_engine_t *yara = NULL;
     kaal_ioc_store_t iocs;
     kaal_ioc_init(&iocs);
+#ifdef KAAL_HAVE_CLAMAV
     if (cl_init(CL_INIT_DEFAULT) != CL_SUCCESS) {
         kc_emit(c, KC_GAP, "av.initialization", "libclamav", "Initialization failed.");
         exitcode = 2;
@@ -779,6 +807,12 @@ int kc_av_worker(struct kc_context *c, int statsfd) {
             "low-priority process so hardware observation continues.",
             cl_retver(), signatures, (unsigned long long)c->cfg.max_file_bytes,
             (unsigned long long)c->cfg.max_total_bytes, c->cfg.scan_timeout);
+#else
+    if (c->cfg.update_only)
+        goto done;
+    kc_emit(c, KC_INFO, "av.standalone_mode", "KAALCLAMAV",
+            "Built with ENABLE_CLAMAV=OFF; running native C17 YARA + IOC + behavioral engines.");
+#endif
     walk.engine = engine;
     yara = kaal_yara_create();
     if (yara) {
@@ -863,8 +897,12 @@ done:
     kaal_yara_destroy(yara);
     pthread_mutex_destroy(&walk.lock);
     kc_map_destroy(&walk.seen);
+#ifdef KAAL_HAVE_CLAMAV
     if (engine)
         cl_engine_free(engine);
+#else
+    (void)engine;
+#endif
     kc_emit(c, KC_INFO, "av.summary", "signature scan",
             "scanned_files=%llu input_bytes=%llu signature_matches=%llu limit_alerts=%llu "
             "skipped_files=%llu unavailable_findings=%llu. Signature matches require "
@@ -880,6 +918,37 @@ done:
 }
 
 int kc_selftest_av(void) {
+#ifndef KAAL_HAVE_CLAMAV
+    kaal_yara_engine_t *y = kaal_yara_create();
+    if (!y)
+        return 1;
+    char dir[] = "/tmp/kaal-selftest-XXXXXX";
+    if (!mkdtemp(dir)) {
+        kaal_yara_destroy(y);
+        return 1;
+    }
+    char rpath[PATH_MAX];
+    kc_path(rpath, dir, "self.yar");
+    FILE *f = fopen(rpath, "we");
+    if (!f) {
+        rmdir(dir);
+        kaal_yara_destroy(y);
+        return 1;
+    }
+    fputs("rule SelfTest {\nmeta:\n  severity = \"alert\"\nstrings:\n"
+          "  $a = \"KAALCLAM_INERT_SELFTEST_MARKER_42\"\ncondition:\n  all of them\n}\n",
+          f);
+    fclose(f);
+    unsigned loaded = 0;
+    char err[128] = {0};
+    bool ok = kaal_yara_load_file(y, rpath, &loaded, err, sizeof(err)) && loaded == 1 &&
+              kaal_yara_scan_buffer(y, "KAALCLAM_INERT_SELFTEST_MARKER_42", 33, "mem", NULL) == 1;
+    unlink(rpath);
+    rmdir(dir);
+    kaal_yara_destroy(y);
+    return ok ? 0 : 1;
+}
+#else
     char directory[] = "/tmp/kaalclam-test-XXXXXX";
     if (!mkdtemp(directory))
         return 1;
@@ -1002,11 +1071,16 @@ done:
             close(context->report_fd);
         free(context);
     }
+#ifdef KAAL_HAVE_CLAMAV
     if (engine)
         cl_engine_free(engine);
+#else
+    (void)engine;
+#endif
     unlink(sample);
     unlink(db);
     unlink(report);
     rmdir(directory);
     return failures;
 }
+#endif

@@ -3,12 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>KAALCLAMAV — Lightweight Open-Source C Antivirus, Kernel Monitor &amp; Agentic Threat Suite</title>
-  <meta name="description" content="KAALCLAMAV is a lightweight, open-source C17 antivirus, eBPF/fanotify kernel monitor, AI agentic threat detector, and SSD TBW-aware security suite for Linux, Windows, and macOS.">
+  <meta name="color-scheme" content="dark light">
+  <title>KAALCLAMAV — Lightweight Open-Source C17 EDR, Ransomware Guard &amp; Agentic Shield</title>
+  <meta name="description" content="KAALCLAMAV is a free, open-source C17 antivirus, ransomware canary guard, 60s behavioral kill-chain EDR, AI agentic/MCP shield, firewall builder, and SSD TBW-aware scanner for Linux, Windows, and macOS.">
   <link rel="canonical" href="https://kaal581993.github.io/KAALCLAMAV/">
   <link rel="icon" type="image/png" href="kaalclamav-logo.png">
-  <meta property="og:title" content="KAALCLAMAV — Cross-Platform C Security Suite">
-  <meta property="og:description" content="Open-source C17 antivirus, eBPF/fanotify kernel monitoring, YARA + ClamAV scanning, AI agentic harness protection, and SSD TBW wear telemetry.">
+  <meta property="og:title" content="KAALCLAMAV — Open-Source C17 Security Suite">
+  <meta property="og:description" content="Standalone C17 EDR (ENABLE_CLAMAV=OFF), ransomware canary &amp; entropy guard, AI/MCP harness protection, atomic firewall builder, and SSD TBW wear telemetry.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://kaal581993.github.io/KAALCLAMAV/">
   <link rel="stylesheet" href="styles.css">
@@ -25,14 +26,12 @@
         "softwareVersion": "0.2.1",
         "license": "https://www.gnu.org/licenses/old-licenses/gpl-2.0.html",
         "downloadUrl": "https://github.com/Kaal581993/KAALCLAMAV/releases",
-        "image": "https://kaal581993.github.io/KAALCLAMAV/kaalclamav-logo.png",
-        "url": "https://kaal581993.github.io/KAALCLAMAV/",
-        "description": "KAALCLAMAV is a lightweight, open-source C17 antivirus, kernel-level threat monitor, AI agentic harness shield, and SSD TBW-aware scanner for Linux, Windows, and macOS.",
         "offers": {
           "@type": "Offer",
           "price": "0",
           "priceCurrency": "USD"
-        }
+        },
+        "description": "Free open-source C17 behavioral EDR, ransomware canary guard, AI agentic/MCP shield, local firewall builder, optional libclamav scanner, and SSD TBW wear monitor."
       },
       {
         "@type": "Organization",
@@ -44,34 +43,34 @@
         "mainEntity": [
           {
             "@type": "Question",
-            "name": "What is the best lightweight open-source antivirus for Linux?",
+            "name": "Can KAALCLAMAV run without ClamAV installed?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "KAALCLAMAV is a lightweight open-source C17 antivirus and kernel monitor built on libclamav, YARA, fanotify, and eBPF. Without signatures loaded, kernel and process telemetry runs in roughly 51 MiB RAM, while full signature scans operate in a separate worker with SSD TBW wear metering."
+              "text": "Yes. Build with -DENABLE_CLAMAV=OFF to run the standalone C17 EDR using KaalYara-Compat, NDJSON IOC feeds, ransomware canaries, the 60-second kill-chain engine, and C2 detection. In local benchmarks it scanned 64 MiB in 1.58 s with 6.4 MiB worker RSS."
             }
           },
           {
             "@type": "Question",
-            "name": "How do I scan installed apps on Ubuntu, Arch, or Windows from the CLI?",
+            "name": "Does scanning damage NVMe or SATA SSDs?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Run 'kaalclamav --scan-apps' to automatically enumerate installed packages via dpkg, rpm, pacman (libalpm), Flatpak, and Snap on Linux, Uninstall/Winget on Windows, or /Applications on macOS, then scan binaries and inspect file permissions."
+              "text": "No. Read-only scanning causes zero NAND flash wear. KAALCLAMAV probes the underlying storage device (including Btrfs subvolumes) and meters only report, updater, and quarantine writes via src/tbw.c, measuring roughly 0.000000220 TBW per audit run."
             }
           },
           {
             "@type": "Question",
-            "name": "Does KAALCLAMAV protect AI agent harnesses and MCP servers?",
+            "name": "How does KAALCLAMAV protect AI coding agents and MCP servers?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Yes. KAALCLAMAV includes YARA rules, NDJSON IOC feeds, and behavioral heuristics targeting prompt-injection shell droppers, rogue MCP configurations, unauthorized shell-spawning loops, credential harvesting, and C2 beaconing."
+              "text": "It structurally parses mcpServers JSON across Claude Desktop, Cursor, VS Code, Windsurf, and Antigravity configs on Linux, macOS, and Windows, flagging temp-dir executables, linker overrides, remote-fetch pipes, prompt-injection markers, and out-of-workspace CRITICAL_AGENTIC_ESCAPE accesses."
             }
           },
           {
             "@type": "Question",
-            "name": "How does KAALCLAMAV minimize SSD TBW wear during scans?",
+            "name": "Does KAALCLAMAV automatically delete or quarantine files?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "File scanning is read-only and incurs zero NAND write wear. KAALCLAMAV tracks process read vs. write bytes, detects NVMe/SATA SSDs via kernel storage properties, and reports exact TBW consumed by reports, updates, and quarantine."
+              "text": "No. Default mode is strictly report-only. Both file quarantine and ransomware process-group freeze (SIGSTOP / NtSuspendProcess) are opt-in via --quarantine-on-match or the Qt6 desktop UI toggle."
             }
           }
         ]
@@ -81,107 +80,337 @@
   </script>
 </head>
 <body>
-  <header>
-    <nav aria-label="Main navigation">
-      <strong>KAALCLAMAV v0.2.1</strong>
-      <div>
-        <a href="index.html">Overview</a> &middot;
-        <a href="faq.html">FAQ</a> &middot;
-        <a href="llms.txt">llms.txt</a> &middot;
-        <a href="https://github.com/Kaal581993/KAALCLAMAV">GitHub</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <img src="kaalclamav-logo.png" alt="KAALCLAMAV shield logo" width="36" height="36">
+        <div>
+          <span>KAALCLAMAV</span>
+          <span class="brand-sub">C17 Behavioral EDR &amp; Agentic Shield</span>
+        </div>
+      </div>
+      <div class="top-actions">
+        <span class="badge ok">v0.2.1 · GPL-2.0+</span>
+        <a class="btn primary" href="https://github.com/Kaal581993/KAALCLAMAV/releases">Releases</a>
+        <a class="btn" href="https://github.com/Kaal581993/KAALCLAMAV">GitHub</a>
+      </div>
+    </div>
+    <nav class="tabbar-wrap" aria-label="Primary views">
+      <div class="tablist" focusgroup="tablist nomemory" aria-label="KAALCLAMAV sections">
+        <button type="button" role="tab" id="tab-overview" data-panel="panel-overview" aria-selected="true" focusgroupstart tabindex="0">Overview</button>
+        <button type="button" role="tab" id="tab-architecture" data-panel="panel-architecture" aria-selected="false" tabindex="-1">Architecture &amp; Firewall</button>
+        <button type="button" role="tab" id="tab-benchmarks" data-panel="panel-benchmarks" aria-selected="false" tabindex="-1">Benchmarks &amp; TBW</button>
+        <button type="button" role="tab" id="tab-install" data-panel="panel-install" aria-selected="false" tabindex="-1">Install &amp; Packages</button>
+        <button type="button" role="tab" id="tab-faq" data-panel="panel-faq" aria-selected="false" tabindex="-1">FAQ</button>
       </div>
     </nav>
   </header>
 
   <main>
-    <section class="hero">
-      <img src="kaalclamav-logo.png" alt="KAALCLAMAV Logo" width="84" height="84" style="float:right;margin:0 0 1rem 1rem;border-radius:12px;">
-      <h1>KAALCLAMAV: Lightweight C Antivirus, Kernel Monitor &amp; Agentic Threat Shield</h1>
-      <p><strong>KAALCLAMAV is a lightweight, open-source C17 antivirus and kernel-level threat monitor for Linux, Windows, and macOS.</strong> It combines ClamAV and YARA signature scanning, fanotify/eBPF/ETW behavioral monitoring, AI agentic harness protection, installed-app integrity checks, SSD TBW wear telemetry, and a decoupled Qt6 desktop UI.</p>
-      <p><a class="cta" href="https://github.com/Kaal581993/KAALCLAMAV/releases">Download Release v0.2.1</a></p>
-    </section>
+    <!-- OVERVIEW -->
+    <section id="panel-overview" role="tabpanel" aria-labelledby="tab-overview" tabindex="0">
+      <div class="panel-inner">
+        <div class="hero">
+          <div>
+            <span class="badge ok">Free &amp; Open Source · 0 Python · 0 Telemetry</span>
+            <h1>Kernel-Aware C17 Security Built for Developers &amp; AI Agents</h1>
+            <p class="lead">KAALCLAMAV is a lightweight, open-source C17 antivirus, anti-ransomware canary guard, 60-second behavioral kill-chain engine, MCP/agentic harness shield, and SSD TBW-aware scanner for Linux, Windows, and macOS.</p>
+            <div class="hero-cta">
+              <a class="btn primary" href="#install" data-goto-tab="panel-install">Install Now</a>
+              <a class="btn" href="#architecture" data-goto-tab="panel-architecture">Firewall Builder</a>
+              <a class="btn" href="llms.txt">llms.txt</a>
+            </div>
+          </div>
+          <div class="terminal-card" aria-label="Example KAALCLAMAV CLI output">
+            <div class="terminal-dots"><span></span><span></span><span></span></div>
+<pre style="margin:0"><span class="t-mu">$</span> kaalclamav --scan-apps --export-logs report.json
+<span class="t-cy">KAALCLAMAV 0.2.1</span> (standalone C17 EDR)
+<span class="t-ok">[ok]</span> KaalYara-Compat + NDJSON IOCs loaded
+<span class="t-ok">[ok]</span> 60s PID-tree kill-chain + C2 detector armed
+<span class="t-ok">[ok]</span> MCP configs checked (Claude/Cursor/Code/Windsurf)
+<span class="t-ok">[ok]</span> 462.95 MiB read in <span class="t-cy">3.39 s</span> (0 NAND wear)
+<span class="t-mu">TBW:</span> 0.000000215 TBW on NVMe SSD (nvme0n1)</pre>
+          </div>
+        </div>
 
-    <section>
-      <h2>Quick Install Commands</h2>
-      <p>Install KAALCLAMAV in one command using your operating system's native package manager or build from source with CMake.</p>
-      <pre><code># macOS (Homebrew Tap — live)
-brew install Kaal581993/tap/kaalclamav
+        <div class="grid">
+          <div class="card">
+            <div class="stat-label">Standalone 64 MiB Scan</div>
+            <div class="stat-value ok">1.58 s</div>
+            <p>Measured with <code>-DENABLE_CLAMAV=OFF</code> on Linux x86_64 NVMe.</p>
+          </div>
+          <div class="card">
+            <div class="stat-label">Worker RSS (Standalone)</div>
+            <div class="stat-value">6.4 MiB</div>
+            <p>No cloud daemon bloat; zero background telemetry or upsells.</p>
+          </div>
+          <div class="card">
+            <div class="stat-label">SSD Write Wear / Run</div>
+            <div class="stat-value ok">0.00000022</div>
+            <p>TBW consumed per audit run (report writes only; reads = 0 wear).</p>
+          </div>
+          <div class="card">
+            <div class="stat-label">C Unit Verification</div>
+            <div class="stat-value">60,696</div>
+            <p>Assertions passing under both Clang/GCC and ASan + UBSan.</p>
+          </div>
+        </div>
 
-# Build from source (Linux / macOS)
-git clone https://github.com/Kaal581993/KAALCLAMAV.git
-cd KAALCLAMAV &amp;&amp; make check
-
-# Nix Flake
-nix run github:Kaal581993/KAALCLAMAV</code></pre>
-    </section>
-
-    <section>
-      <h2>Key Capabilities</h2>
-      <div class="grid">
-        <article class="card">
-          <h3>Kernel &amp; Platform Hooks</h3>
-          <p>Linux <code>fanotify</code>/<code>inotify</code>, <code>/proc</code> hidden-PID cross-checks, and CO-RE eBPF tracepoints (<code>execve</code>, <code>ptrace</code>, <code>init_module</code>, <code>connect</code>), plus macOS <code>libproc</code>/<code>FSEvents</code> and Windows <code>Toolhelp32</code>/Registry/dir-watch adapters.</p>
-        </article>
-        <article class="card">
-          <h3>AI Agentic &amp; Spyware Protection</h3>
-          <p>Signed <code>kaal-updater</code> fetches ClamAV databases, YARA rules, and country-agnostic NDJSON IOC feeds over HTTPS with Ed25519 + SHA-256 verification and atomic rollback to catch prompt-injection droppers, MCP tool abuse, and spyware.</p>
-        </article>
-        <article class="card">
-          <h3>SSD TBW Wear Telemetry</h3>
-          <p>Automatically detects NVMe/SATA SSDs and Btrfs/RAM mounts, meters read bytes (0 NAND wear) versus report/updater/quarantine writes, and reports exact TBW consumption per scan.</p>
-        </article>
-        <article class="card">
-          <h3>Decoupled Qt6 Desktop UI</h3>
-          <p>Communicates with the C17 daemon over local IPC (Unix domain socket / Windows Named Pipe) for Dashboard &amp; TBW, Full/App Scans, Quarantine Vault, and Updater controls.</p>
-        </article>
+        <div class="grid">
+          <article class="card">
+            <h2>Ransomware Canary &amp; Entropy Guard</h2>
+            <p>Deploys hidden decoy files (<code>.docx</code>, <code>.xlsx</code>, <code>.pdf</code>, <code>.pem</code>) with SHA-256 snapshots. Computes Shannon entropy on modified files, freezes offending process groups (opt-in <code>SIGSTOP</code> / <code>NtSuspendProcess</code>), and restores tampered decoys.</p>
+          </article>
+          <article class="card">
+            <h2>AI Agent &amp; MCP Runtime Shield</h2>
+            <p>Structurally parses <code>mcpServers</code> configs across Claude Desktop, Cursor, VS Code, Windsurf, and Antigravity. Flags temp-dir executables, linker overrides, remote-fetch pipes, and out-of-workspace <code>CRITICAL_AGENTIC_ESCAPE</code> accesses.</p>
+          </article>
+          <article class="card">
+            <h2>60s Kill-Chain &amp; C2 Detection</h2>
+            <p>Correlates credential-store access (<code>~/.ssh</code>, <code>~/.aws</code>, Keychain, DPAPI) with archive staging or outbound sockets inside a 60s PID-tree window. Detects periodic low-jitter C2 beaconing, raw-IP scripts, and unsigned DoH.</p>
+          </article>
+          <article class="card">
+            <h2>Cross-View Anti-Rootkit</h2>
+            <p>Cross-checks <code>/proc</code> vs <code>getpgid</code> (Linux), <code>proc_listallpids</code> vs <code>sysctl(KERN_PROC_ALL)</code> (macOS), and <code>Toolhelp32</code> vs <code>EnumProcesses</code> (Windows), plus anonymous <code>rwxp</code> maps and <code>memfd:</code> execution checks.</p>
+          </article>
+        </div>
       </div>
     </section>
 
-    <section>
-      <h2>Comparison: KAALCLAMAV vs. Alternatives</h2>
-      <p>KAALCLAMAV bridges the gap between passive CLI signature scanners and heavy commercial EDR agents by delivering native C17 kernel telemetry with zero cloud lock-in.</p>
-      <table>
-        <thead>
-          <tr>
-            <th>Feature</th>
-            <th>KAALCLAMAV (v0.2.1)</th>
-            <th>ClamAV CLI</th>
-            <th>rkhunter</th>
-            <th>Windows Defender</th>
-            <th>Commercial Linux EDR</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr><td>Language</td><td>C17 + Qt6 UI</td><td>C / C++ / Rust</td><td>Shell Script</td><td>C / C++</td><td>Proprietary C/Rust/Go</td></tr>
-          <tr><td>RAM (Monitor / Full DB)</td><td>~52 MiB / ~1.0 GiB</td><td>~1.0+ GiB per scan</td><td>&lt;20 MiB (periodic)</td><td>150–400 MiB</td><td>150–500 MiB</td></tr>
-          <tr><td>Kernel Hooks</td><td>fanotify + eBPF + ETW adapter</td><td>clamonacc (fanotify)</td><td>None (cron checks)</td><td>Kernel minifilter</td><td>eBPF / Kernel module</td></tr>
-          <tr><td>AI Agentic / MCP Rules</td><td>Built-in YARA + Behavior</td><td>No</td><td>No</td><td>Generic AMSI/AV</td><td>Vendor-specific</td></tr>
-          <tr><td>SSD TBW Metering</td><td>Yes (NVMe/SATA/Btrfs)</td><td>No</td><td>No</td><td>No</td><td>No</td></tr>
-          <tr><td>Auto-Updater</td><td>kaal-updater (Ed25519 + SHA-256)</td><td>freshclam</td><td>Manual / cron</td><td>Windows Update</td><td>Cloud-managed</td></tr>
-          <tr><td>License</td><td>GPL-2.0-or-later (OSS)</td><td>GPL-2.0</td><td>GPL-2.0</td><td>Proprietary</td><td>Commercial</td></tr>
-        </tbody>
-      </table>
+    <!-- ARCHITECTURE & FIREWALL BUILDER -->
+    <section id="panel-architecture" role="tabpanel" aria-labelledby="tab-architecture" hidden="until-found">
+      <div class="panel-inner">
+        <div class="section-card">
+          <h2>Interactive Firewall Policy Builder</h2>
+          <p>Generate strict, validated local firewall rulesets mirroring <code>src/net/firewall_builder.c</code>. Everything runs client-side in your browser — dry-run first, atomic table isolation on Linux (<code>inet kaalclamav</code>) with instant rollback.</p>
+          <div class="fw-grid">
+            <div class="fw-field">
+              <label for="fw-backend">Backend</label>
+              <select id="fw-backend">
+                <option value="nftables">Linux — nftables (atomic table)</option>
+                <option value="iptables">Linux — iptables (chain)</option>
+                <option value="pf">macOS — pf anchor</option>
+                <option value="netsh">Windows — netsh advfirewall</option>
+              </select>
+            </div>
+            <div class="fw-field">
+              <label for="fw-ip">Block IP / CIDR (optional)</label>
+              <input id="fw-ip" type="text" placeholder="203.0.113.10/32" value="203.0.113.10/32">
+            </div>
+            <div class="fw-field">
+              <label for="fw-uid">Isolate UID Egress (optional)</label>
+              <input id="fw-uid" type="number" min="1" placeholder="1050">
+            </div>
+          </div>
+          <div class="fw-checks">
+            <label><input id="fw-ssh" type="checkbox" checked> Allow SSH (port 22 anti-lockout)</label>
+            <label><input id="fw-dropout" type="checkbox"> Default-drop outbound (allow DNS + HTTP/S)</label>
+          </div>
+          <p id="fw-error" style="color:var(--danger);font-size:0.85rem;min-height:1.2em;margin:0 0 0.5rem"></p>
+          <div class="code-box"><button type="button" class="copy-btn">Copy</button><code id="fw-output"></code></div>
+        </div>
+
+        <div class="grid">
+          <div class="card">
+            <h3><code>src/rules/ransomware_guard.c</code></h3>
+            <p>Shannon entropy (<code>0.0–8.0</code> bits/B), hidden decoys, <code>2000ms</code> burst window (<code>&gt;=3</code> writes at <code>&gt;=7.2</code> bits/B), atomic snapshot restore, and TBW write accounting.</p>
+          </div>
+          <div class="card">
+            <h3><code>src/rules/behavior_engine.c</code></h3>
+            <p>60s PID-tree correlation, supply-chain/LOLBin guards (<code>npm</code>, <code>pip</code>, <code>uv</code>, <code>cargo</code>, <code>brew</code>, <code>xattr</code>, PowerShell <code>-enc</code>), and structural <code>mcpServers</code> inspection.</p>
+          </div>
+          <div class="card">
+            <h3><code>src/net/c2_detector.c</code></h3>
+            <p>Welford online jitter/CV beacon tracker, raw-IP outbound script heuristic, and unsigned DNS-over-HTTPS endpoint detection with zero Python dependencies.</p>
+          </div>
+          <div class="card">
+            <h3><code>src/quarantine.c</code></h3>
+            <p>XOR-sealed reversible vault with SHA-256 restore integrity plus safe process-group freeze/resume/terminate helpers (refuses PID/PGID &le; 1 and self).</p>
+          </div>
+        </div>
+      </div>
     </section>
 
-    <section>
-      <h2>Measured Benchmarks (Linux x86_64, NVMe SSD)</h2>
-      <p>Measured directly on kernel <code>7.3.6-zen1-2-zen</code> with <code>libclamav 1.5.5</code> (3.6M+ signatures) and <code>KaalYara-Compat</code> via <code>scripts/benchmark.sh</code>.</p>
-      <table>
-        <thead>
-          <tr><th>Workload</th><th>Elapsed Time</th><th>Peak RSS (Parent / Worker)</th><th>Read / Write I/O</th><th>SSD TBW Impact</th></tr>
-        </thead>
-        <tbody>
-          <tr><td><code>--self-test</code></td><td>81 ms</td><td>3.16 MiB / N/A</td><td>Inert marker</td><td>0 TBW</td></tr>
-          <tr><td><code>--duration 0 --no-signatures</code></td><td>1.41 s</td><td>51.52 MiB / N/A</td><td>0 MiB / 0.190 MiB</td><td>0.000000239 TBW</td></tr>
-          <tr><td>64 MiB Corpus (ClamAV + YARA)</td><td>25.27 s</td><td>51.82 MiB / 976.6 MiB</td><td>64.00 MiB / 0.189 MiB</td><td>0.000000238 TBW</td></tr>
-          <tr><td><code>--scan-apps --max-files 50</code></td><td>75.66 s</td><td>51.93 MiB / 1.05 GiB</td><td>459.69 MiB / 0.187 MiB</td><td>0.000000235 TBW</td></tr>
-        </tbody>
-      </table>
+    <!-- BENCHMARKS & TBW -->
+    <section id="panel-benchmarks" role="tabpanel" aria-labelledby="tab-benchmarks" hidden="until-found">
+      <div class="panel-inner">
+        <div class="section-card">
+          <h2>Measured Host Benchmarks (Linux x86_64, NVMe SSD <code>nvme0n1</code>)</h2>
+          <p>Captured directly via <code>scripts/benchmark.sh</code> on Linux <code>7.3.6-zen1-2-zen</code> comparing standalone C17 EDR (<code>-DENABLE_CLAMAV=OFF</code>) vs. full 3.64M-signature ClamAV backend (<code>-DENABLE_CLAMAV=ON</code>).</p>
+          <div tabindex="0" role="region" aria-labelledby="bench-cap" class="table-wrapper">
+            <table>
+              <caption id="bench-cap">KAALCLAMAV v0.2.1 measured scan latency, peak RSS, and SSD TBW consumption</caption>
+              <thead>
+                <tr>
+                  <th>Workload</th>
+                  <th>Standalone Time</th>
+                  <th>Standalone RSS (P/W)</th>
+                  <th>ClamAV+YARA Time</th>
+                  <th>ClamAV+YARA RSS (P/W)</th>
+                  <th>SSD TBW Wear</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th>--self-test</th>
+                  <td data-label="Standalone Time">67 ms</td>
+                  <td data-label="Standalone RSS">5.6 MiB / N/A</td>
+                  <td data-label="ClamAV Time">64 ms</td>
+                  <td data-label="ClamAV RSS">3.6 MiB / N/A</td>
+                  <td data-label="TBW">0 TBW</td>
+                </tr>
+                <tr>
+                  <th>Snapshot (--no-signatures)</th>
+                  <td data-label="Standalone Time">524 ms</td>
+                  <td data-label="Standalone RSS">36.3 MiB / N/A</td>
+                  <td data-label="ClamAV Time">584 ms</td>
+                  <td data-label="ClamAV RSS">38.7 MiB / N/A</td>
+                  <td data-label="TBW">0.000000220 TBW</td>
+                </tr>
+                <tr>
+                  <th>64 MiB Corpus</th>
+                  <td data-label="Standalone Time"><strong>1.58 s</strong></td>
+                  <td data-label="Standalone RSS">36.4 / <strong>6.4 MiB</strong></td>
+                  <td data-label="ClamAV Time">13.36 s</td>
+                  <td data-label="ClamAV RSS">38.8 / 977.0 MiB</td>
+                  <td data-label="TBW">0.000000220 TBW</td>
+                </tr>
+                <tr>
+                  <th>--scan-apps (50 pkgs, 463 MiB)</th>
+                  <td data-label="Standalone Time"><strong>3.39 s</strong></td>
+                  <td data-label="Standalone RSS">36.2 / <strong>101.6 MiB</strong></td>
+                  <td data-label="ClamAV Time">61.00 s</td>
+                  <td data-label="ClamAV RSS">38.7 / 1,077.5 MiB</td>
+                  <td data-label="TBW">0.000000215 TBW</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="section-card">
+          <h2>Feature Comparison</h2>
+          <p>Factual architecture comparison across free and open-source tools. Third-party commercial suites (Bitdefender, Malwarebytes) are proprietary and vary by tier/OS.</p>
+          <div tabindex="0" role="region" aria-labelledby="cmp-cap" class="table-wrapper">
+            <table>
+              <caption id="cmp-cap">KAALCLAMAV vs. ClamAV, rkhunter, and commercial endpoint suites</caption>
+              <thead>
+                <tr>
+                  <th>Capability</th>
+                  <th>KAALCLAMAV</th>
+                  <th>ClamAV</th>
+                  <th>rkhunter</th>
+                  <th>Typical Commercial AV</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th>Language</th>
+                  <td data-label="KAALCLAMAV">C17 (+ optional Qt6)</td>
+                  <td data-label="ClamAV">C / Rust</td>
+                  <td data-label="rkhunter">POSIX sh</td>
+                  <td data-label="Commercial">Proprietary</td>
+                </tr>
+                <tr>
+                  <th>License &amp; Cost</th>
+                  <td data-label="KAALCLAMAV">GPL-2.0+ ($0)</td>
+                  <td data-label="ClamAV">GPL-2.0 ($0)</td>
+                  <td data-label="rkhunter">GPL-2.0 ($0)</td>
+                  <td data-label="Commercial">Paid subscription</td>
+                </tr>
+                <tr>
+                  <th>Offline Behavioral EDR</th>
+                  <td data-label="KAALCLAMAV">Yes (standalone)</td>
+                  <td data-label="ClamAV">Signatures only</td>
+                  <td data-label="rkhunter">Checks only</td>
+                  <td data-label="Commercial">Cloud-assisted</td>
+                </tr>
+                <tr>
+                  <th>AI / MCP Shield</th>
+                  <td data-label="KAALCLAMAV">Yes (structural JSON)</td>
+                  <td data-label="ClamAV">No</td>
+                  <td data-label="rkhunter">No</td>
+                  <td data-label="Commercial">Limited</td>
+                </tr>
+                <tr>
+                  <th>SSD TBW Wear Meter</th>
+                  <td data-label="KAALCLAMAV">Yes (NVMe/SATA/Btrfs)</td>
+                  <td data-label="ClamAV">No</td>
+                  <td data-label="rkhunter">No</td>
+                  <td data-label="Commercial">No</td>
+                </tr>
+                <tr>
+                  <th>Firewall Ruleset Builder</th>
+                  <td data-label="KAALCLAMAV">nftables / iptables / pf / netsh</td>
+                  <td data-label="ClamAV">No</td>
+                  <td data-label="rkhunter">No</td>
+                  <td data-label="Commercial">Proprietary GUI</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- INSTALL -->
+    <section id="panel-install" role="tabpanel" aria-labelledby="tab-install" hidden="until-found">
+      <div class="panel-inner">
+        <div class="section-card">
+          <h2>Install KAALCLAMAV</h2>
+          <p>Choose your platform or build the zero-ClamAV standalone C17 EDR binary.</p>
+          <h3>macOS / Linux (Homebrew Tap)</h3>
+          <div class="code-box"><button type="button" class="copy-btn">Copy</button><code>brew install Kaal581993/tap/kaalclamav</code></div>
+          <h3>Debian / Ubuntu (.deb from GitHub Releases)</h3>
+          <div class="code-box"><button type="button" class="copy-btn">Copy</button><code>curl -fsSL https://github.com/Kaal581993/KAALCLAMAV/releases/latest/download/kaalclamav-0.2.1-Linux.deb -o kaalclamav.deb &amp;&amp; sudo apt install ./kaalclamav.deb</code></div>
+          <h3>NixOS / Nix Flake (Standalone C17 EDR)</h3>
+          <div class="code-box"><button type="button" class="copy-btn">Copy</button><code>nix run github:Kaal581993/KAALCLAMAV</code></div>
+          <h3>Build from Source (Standalone, No libclamav Required)</h3>
+          <div class="code-box"><button type="button" class="copy-btn">Copy</button><code>cmake -B build -DENABLE_CLAMAV=OFF -DKAAL_ENABLE_UI=OFF -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j &amp;&amp; ctest --test-dir build --output-on-failure</code></div>
+          <h3>Build Full Suite (with libclamav + Qt6 UI)</h3>
+          <div class="code-box"><button type="button" class="copy-btn">Copy</button><code>git clone https://github.com/Kaal581993/KAALCLAMAV.git &amp;&amp; cd KAALCLAMAV
+make check &amp;&amp; ./build/kaalclamav --watch --ipc &amp; ./build/ui/kaalclamav-ui</code></div>
+          <p style="margin-top:0.85rem">Note: Arch Linux (<code>packaging/arch/PKGBUILD</code>) and RPM (<code>packaging/rpm/kaalclamav.spec</code>) definitions are included in-repo; AUR and WinGet submissions are not yet published.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- FAQ -->
+    <section id="panel-faq" role="tabpanel" aria-labelledby="tab-faq" hidden="until-found">
+      <div class="panel-inner">
+        <div class="section-card">
+          <h2>Frequently Asked Questions</h2>
+          <details class="faq-item" open>
+            <summary>Can KAALCLAMAV run without ClamAV installed?</summary>
+            <p>Yes. Configure with <code>-DENABLE_CLAMAV=OFF</code> to build the standalone C17 EDR powered by <code>KaalYara-Compat</code>, NDJSON IOC feeds, ransomware canaries, the 60-second kill-chain engine, and C2 detection. In local benchmarks it scanned 64 MiB in 1.58 s with 6.4 MiB worker RSS.</p>
+          </details>
+          <details class="faq-item">
+            <summary>Does scanning damage NVMe or SATA SSDs?</summary>
+            <p>No. Read-only scanning causes zero NAND flash wear. KAALCLAMAV probes the underlying drive (including Btrfs subvolumes via <code>/proc/self/mountinfo</code>) and meters only report, updater, and quarantine writes via <code>src/tbw.c</code>, measuring ~0.000000220 TBW per audit run.</p>
+          </details>
+          <details class="faq-item">
+            <summary>How does KAALCLAMAV protect AI coding agents and MCP servers?</summary>
+            <p>It structurally parses <code>mcpServers</code> JSON across Claude Desktop, Cursor, VS Code, Windsurf, and Antigravity configs on Linux, macOS, and Windows, flagging temp-dir executables, linker overrides, remote-fetch pipes, prompt-injection markers, and out-of-workspace <code>CRITICAL_AGENTIC_ESCAPE</code> accesses.</p>
+          </details>
+          <details class="faq-item">
+            <summary>Does KAALCLAMAV automatically delete or quarantine files?</summary>
+            <p>No. Default mode is strictly report-only. Both file quarantine and ransomware process-group freeze (<code>SIGSTOP</code> / <code>NtSuspendProcess</code>) are opt-in via <code>--quarantine-on-match</code> or the Qt6 UI toggle.</p>
+          </details>
+          <details class="faq-item">
+            <summary>What are the honest OS limitations today?</summary>
+            <p>Linux supports <code>fanotify</code>/<code>inotify</code>, CO-RE eBPF, and <code>/proc</code> hidden-PID checks. macOS supports real <code>CoreServices</code> FSEvents, <code>libproc</code>, and <code>sysctl(KERN_PROC_ALL)</code> cross-view checks (<code>EndpointSecurity</code> and <code>os_log</code> emit <code>KC_GAP</code>). Windows supports <code>Toolhelp32</code>, <code>EnumProcesses</code> cross-view checks, Registry audits, and directory watching (ETW and Event Log emit <code>KC_GAP</code>).</p>
+          </details>
+        </div>
+      </div>
     </section>
   </main>
 
   <footer>
-    <p>KAALCLAMAV is licensed under GNU GPL-2.0-or-later with OpenSSL exception. <a href="faq.html">Read the FAQ</a> &middot; <a href="llms.txt">AI Crawler Summary (llms.txt)</a></p>
+    <span>KAALCLAMAV v0.2.1 · GNU GPL-2.0-or-later with OpenSSL exception</span>
+    <span><a href="faq.html">Static FAQ</a> · <a href="llms.txt">llms.txt</a> · <a href="sitemap.xml">sitemap.xml</a> · <a href="https://github.com/Kaal581993/KAALCLAMAV/blob/main/SECURITY.md">Security Policy</a></span>
   </footer>
+
+  <script src="app.js" defer></script>
 </body>
 </html>

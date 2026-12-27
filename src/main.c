@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+#include "kaal_firewall.h"
 #include "kaal_ipc.h"
 #include "kaal_json.h"
 #include "kaal_quarantine.h"
+#include "kaal_ransomware.h"
 #include "kaal_rules.h"
 #include "kaal_updater.h"
 #include "kaalclam.h"
@@ -31,6 +33,7 @@ struct daemon_ipc_state {
     kaal_ipc_server_t *srv;
     kaal_plat_caps_t plat_caps;
     kaal_behavior_ctx_t *behavior;
+    kaal_ransomware_guard_t *ransomware;
     kaal_ioc_store_t iocs;
     pid_t worker;
     int worker_fd;
@@ -92,6 +95,13 @@ static void usage(FILE *out) {
         "  --ipc                   Enable local JSON-RPC IPC server for Qt6 UI\n"
         "  --ipc-socket PATH       Custom IPC Unix socket / Named Pipe endpoint\n"
         "  --export-logs FILE      Write a new private diagnostic JSON log bundle and exit\n"
+        "  --canary-dir DIR        Deploy ransomware canary decoys in DIR during --watch\n"
+        "  --firewall-print        Print safe default-deny firewall ruleset and exit\n"
+        "  --firewall-backend NAME nftables | iptables | pf | netsh (default: host OS)\n"
+        "  --firewall-block-ip IP  Add IP/CIDR egress/ingress block rule (repeatable)\n"
+        "  --firewall-isolate-uid UID  Drop outbound traffic from UID (repeatable)\n"
+        "  --firewall-apply        Apply atomic nftables ruleset (requires root/CAP_NET_ADMIN)\n"
+        "  --firewall-rollback     Delete inet kaalclamav nftables table and exit\n"
         "  --baseline-create FILE  Create SHA256 baseline of --scan paths\n"
         "  --baseline-check FILE   Compare files with an existing baseline\n"
         "  --self-test             Test native signature engine with an inert marker\n"
@@ -177,6 +187,13 @@ static int config(struct kc_config *c, int argc, char **argv) {
         OPT_IPC,
         OPT_IPC_SOCKET,
         OPT_EXPORT_LOGS,
+        OPT_CANARY_DIR,
+        OPT_FW_PRINT,
+        OPT_FW_BACKEND,
+        OPT_FW_BLOCK_IP,
+        OPT_FW_ISOLATE_UID,
+        OPT_FW_APPLY,
+        OPT_FW_ROLLBACK,
         OPT_BASE_CREATE,
         OPT_BASE_CHECK,
         OPT_SELF_TEST,
@@ -217,6 +234,13 @@ static int config(struct kc_config *c, int argc, char **argv) {
         {"ipc", no_argument, NULL, OPT_IPC},
         {"ipc-socket", required_argument, NULL, OPT_IPC_SOCKET},
         {"export-logs", required_argument, NULL, OPT_EXPORT_LOGS},
+        {"canary-dir", required_argument, NULL, OPT_CANARY_DIR},
+        {"firewall-print", no_argument, NULL, OPT_FW_PRINT},
+        {"firewall-backend", required_argument, NULL, OPT_FW_BACKEND},
+        {"firewall-block-ip", required_argument, NULL, OPT_FW_BLOCK_IP},
+        {"firewall-isolate-uid", required_argument, NULL, OPT_FW_ISOLATE_UID},
+        {"firewall-apply", no_argument, NULL, OPT_FW_APPLY},
+        {"firewall-rollback", no_argument, NULL, OPT_FW_ROLLBACK},
         {"baseline-create", required_argument, NULL, OPT_BASE_CREATE},
         {"baseline-check", required_argument, NULL, OPT_BASE_CHECK},
         {"self-test", no_argument, NULL, OPT_SELF_TEST},
@@ -224,6 +248,9 @@ static int config(struct kc_config *c, int argc, char **argv) {
         {"version", no_argument, NULL, OPT_VERSION},
         {NULL, 0, NULL, 0}};
     bool processes_requested = false;
+    bool fw_print = false, fw_apply = false, fw_rollback = false;
+    kaal_fw_policy_t fw_pol;
+    kaal_fw_policy_default(&fw_pol);
     int option;
     while ((option = getopt_long(argc, argv, "h", opts, NULL)) != -1) {
         uint64_t n = 0, min = 1, max = 86400;
@@ -297,6 +324,47 @@ static int config(struct kc_config *c, int argc, char **argv) {
             break;
         case OPT_EXPORT_LOGS:
             c->export_logs_path = optarg;
+            break;
+        case OPT_CANARY_DIR:
+            c->canary_dir = optarg;
+            break;
+        case OPT_FW_PRINT:
+            fw_print = true;
+            break;
+        case OPT_FW_BACKEND:
+            if (!strcmp(optarg, "nftables"))
+                fw_pol.backend = KAAL_FW_NFTABLES;
+            else if (!strcmp(optarg, "iptables"))
+                fw_pol.backend = KAAL_FW_IPTABLES;
+            else if (!strcmp(optarg, "pf"))
+                fw_pol.backend = KAAL_FW_PF;
+            else if (!strcmp(optarg, "netsh"))
+                fw_pol.backend = KAAL_FW_NETSH;
+            else {
+                fprintf(stderr, "kaalclamav: unknown firewall backend '%s'\n", optarg);
+                return -1;
+            }
+            break;
+        case OPT_FW_BLOCK_IP:
+            if (!kaal_fw_policy_add_blocked_ip(&fw_pol, optarg)) {
+                fprintf(stderr, "kaalclamav: invalid IP/CIDR '%s'\n", optarg);
+                return -1;
+            }
+            break;
+        case OPT_FW_ISOLATE_UID: {
+            uint64_t u = 0;
+            if (!kc_number(optarg, 1, UINT32_MAX, &u) ||
+                !kaal_fw_policy_add_isolated_uid(&fw_pol, (uint32_t)u)) {
+                fprintf(stderr, "kaalclamav: invalid UID '%s'\n", optarg);
+                return -1;
+            }
+            break;
+        }
+        case OPT_FW_APPLY:
+            fw_apply = true;
+            break;
+        case OPT_FW_ROLLBACK:
+            fw_rollback = true;
             break;
         case OPT_NO_SIG:
             c->signatures = false;
@@ -439,6 +507,36 @@ static int config(struct kc_config *c, int argc, char **argv) {
                 break;
             }
         }
+    }
+
+    if (fw_rollback) {
+        char ferr[256] = {0};
+        if (!kaal_fw_rollback(fw_pol.backend, ferr, sizeof(ferr))) {
+            fprintf(stderr, "kaalclamav: firewall rollback failed: %s\n", ferr);
+            return -1;
+        }
+        printf("Rolled back %s ruleset (table inet kaalclamav deleted).\n",
+               kaal_fw_backend_name(fw_pol.backend));
+        return 1;
+    }
+    if (fw_print) {
+        char rules[8192];
+        if (!kaal_fw_render(&fw_pol, rules, sizeof(rules))) {
+            fprintf(stderr, "kaalclamav: failed to render firewall ruleset.\n");
+            return -1;
+        }
+        fputs(rules, stdout);
+        return 1;
+    }
+    if (fw_apply) {
+        char ferr[256] = {0};
+        if (!kaal_fw_apply(&fw_pol, ferr, sizeof(ferr))) {
+            fprintf(stderr, "kaalclamav: firewall apply failed: %s\n", ferr);
+            return -1;
+        }
+        printf("Applied atomic %s ruleset (table inet kaalclamav).\n",
+               kaal_fw_backend_name(fw_pol.backend));
+        return 1;
     }
 
     if (optind != argc || (c->baseline_create && c->baseline_check) ||
@@ -757,8 +855,17 @@ static char *build_diagnostic_bundle_json(struct daemon_ipc_state *st, int64_t i
 
 static void on_platform_event(const kaal_event_t *evt, void *user_data) {
     struct daemon_ipc_state *st = (struct daemon_ipc_state *)user_data;
-    if (st && st->behavior)
+    if (!st)
+        return;
+    if (st->behavior)
         kaal_behavior_ingest_event(st->behavior, evt);
+    if (st->ransomware && evt && evt->type == KAAL_EVT_FILE_ACCESS && evt->target[0]) {
+        (void)kaal_ransomware_on_write(st->ransomware, evt->pid, evt->ppid ? evt->ppid : evt->pid,
+                                       evt->comm, evt->target,
+                                       evt->timestamp_ns ? evt->timestamp_ns / 1000000ULL
+                                                         : kc_mono_ms(),
+                                       &st->ctx->tbw);
+    }
 }
 
 static char *ipc_rpc_handler(const char *request_json, void *user_data) {
@@ -947,7 +1054,7 @@ static char *ipc_rpc_handler(const char *request_json, void *user_data) {
             char fc_path[PATH_MAX] = {0};
             if (kc_find_freshclam(fc_path)) {
                 snprintf(st->last_update_status, sizeof(st->last_update_status),
-                         "ClamAV uses %s; custom HTTPS feed not configured", fc_path);
+                         "ClamAV uses %.400s; custom HTTPS feed not configured", fc_path);
                 ok = true;
             } else {
                 snprintf(st->last_update_status, sizeof(st->last_update_status),
@@ -1108,6 +1215,18 @@ int main(int argc, char **argv) {
             (void)kaal_ioc_load_ndjson(&ipc_state->iocs, "rules/default_iocs.ndjson", ierr,
                                        sizeof(ierr));
         ipc_state->behavior = kaal_behavior_create(c, &ipc_state->iocs);
+        ipc_state->ransomware = kaal_ransomware_create(c, c->cfg.quarantine_on_match);
+        if (ipc_state->ransomware && c->cfg.canary_dir) {
+            char cerr[256] = {0};
+            if (kaal_ransomware_deploy_canaries(ipc_state->ransomware, c->cfg.canary_dir,
+                                                &c->tbw, cerr, sizeof(cerr))) {
+                kc_emit(c, KC_INFO, "ransomware.canaries_deployed", c->cfg.canary_dir,
+                        "Decoy canary files armed (auto_freeze=%d).", c->cfg.quarantine_on_match);
+            } else {
+                kc_emit(c, KC_GAP, "ransomware.canary_deploy_failed", c->cfg.canary_dir, "%s",
+                        cerr);
+            }
+        }
         (void)kaal_plat_init(c, &ipc_state->plat_caps);
     }
 
@@ -1312,6 +1431,10 @@ finish: {
     if (ipc_state) {
         if (ipc_state->srv)
             kaal_ipc_server_stop(ipc_state->srv);
+        if (ipc_state->ransomware) {
+            kaal_ransomware_remove_canaries(ipc_state->ransomware);
+            kaal_ransomware_destroy(ipc_state->ransomware);
+        }
         kaal_behavior_destroy(ipc_state->behavior);
         kaal_ioc_destroy(&ipc_state->iocs);
         kaal_plat_shutdown();

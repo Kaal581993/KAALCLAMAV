@@ -147,8 +147,54 @@ void kaal_plat_audit_logs(struct kc_context *ctx) {
 }
 
 void kaal_plat_check_hidden_pids(struct kc_context *ctx) {
-    kc_emit_once(ctx, KC_GAP, "process.hidden_pid_unavailable", "Windows",
-                 "Cross-view hidden PID detection is Linux-only.");
+    if (!ctx)
+        return;
+    /* Cross-check EnumProcesses() against CreateToolhelp32Snapshot(). */
+    DWORD epids[4096];
+    DWORD needed = 0;
+    if (!EnumProcesses(epids, sizeof(epids), &needed)) {
+        kc_emit_once(ctx, KC_GAP, "process.hidden_pid_unavailable", "Windows",
+                     "EnumProcesses failed (err=%lu).", (unsigned long)GetLastError());
+        return;
+    }
+    size_t ecount = needed / sizeof(DWORD);
+
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE)
+        return;
+    struct kc_map th_map = {0};
+    if (!kc_map_init(&th_map, ecount * 2 + 64)) {
+        CloseHandle(snap);
+        return;
+    }
+    PROCESSENTRY32W pe = {0};
+    pe.dwSize = sizeof(pe);
+    unsigned tcount = 0;
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            ++tcount;
+            (void)kc_map_put(&th_map, (uint64_t)pe.th32ProcessID, 1);
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+
+    unsigned diffs = 0;
+    for (size_t i = 0; i < ecount; ++i) {
+        DWORD pid = epids[i];
+        if (pid <= 4)
+            continue;
+        if (!kc_map_get(&th_map, (uint64_t)pid, NULL)) {
+            char subj[64];
+            snprintf(subj, sizeof(subj), "pid=%lu", (unsigned long)pid);
+            kc_emit_once(ctx, KC_REVIEW, "process.hidden_pid_crossview", subj,
+                         "PID present in EnumProcesses() but absent from "
+                         "CreateToolhelp32Snapshot().");
+            ++diffs;
+        }
+    }
+    kc_emit(ctx, KC_INFO, "process.hidden_pid_summary", "Windows",
+            "toolhelp32=%u enumprocesses=%zu mismatches=%u", tcount, ecount, diffs);
+    kc_map_destroy(&th_map);
 }
 
 bool kaal_plat_watch_start(struct kc_context *ctx, const char **paths, size_t n,

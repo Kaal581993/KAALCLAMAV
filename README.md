@@ -90,8 +90,10 @@ Launch the daemon and decoupled Qt6 UI:
 
 ### 1. Cross-Platform Kernel & Behavioral Monitoring (`kaal_platform.h`)
 - **Linux**: `fanotify` mount-wide exec/write monitoring (with unprivileged `inotify` fallback), `/proc` hidden-PID cross-view checks (`readdir` vs `getpgid`/`stat`), `memfd:` / deleted-binary execution, `RWX` anonymous mappings, `LD_PRELOAD`/`LD_AUDIT` inspection, and optional CO-RE eBPF probes (`execve`, `execveat`, `ptrace`, `init_module`, `finit_module`, `connect`) in [src/bpf/kaal_trace.bpf.c](src/bpf/kaal_trace.bpf.c).
-- **Windows**: Win32 `Toolhelp32` process enumeration, Registry persistence checks (`Run`, `RunOnce`, `IFEO`), `EnumDeviceDrivers`, and `FindFirstChangeNotificationW` directory watch in [src/platform/windows/platform_win32.c](src/platform/windows/platform_win32.c). (ETW tracing, Event Log reading, and hidden-PID cross-checks are not yet implemented and emit `KC_GAP` honestly.)
-- **macOS**: `libproc` process inspection, `LaunchAgent`/`LaunchDaemon` plist & `DYLD_INSERT_LIBRARIES` audits, and real `CoreServices` **FSEvents** stream watcher in [src/platform/macos/platform_macos.c](src/platform/macos/platform_macos.c). (`os_log` unified log reading and Apple-entitled `EndpointSecurity` are not enabled and emit `KC_GAP` honestly.)
+- **Windows**: Win32 `Toolhelp32` process enumeration + `EnumProcesses` hidden-PID cross-view checks, Registry persistence checks (`Run`, `RunOnce`, `IFEO`), `EnumDeviceDrivers`, and `FindFirstChangeNotificationW` directory watch in [src/platform/windows/platform_win32.c](src/platform/windows/platform_win32.c). (ETW tracing and Event Log reading are not yet enabled and emit `KC_GAP` honestly.)
+- **macOS**: `libproc` process inspection + `sysctl(KERN_PROC_ALL)` hidden-PID cross-view checks, `LaunchAgent`/`LaunchDaemon` plist & `DYLD_INSERT_LIBRARIES` audits, and real `CoreServices` **FSEvents** stream watcher in [src/platform/macos/platform_macos.c](src/platform/macos/platform_macos.c). (`os_log` unified log reading and Apple-entitled `EndpointSecurity` are not enabled and emit `KC_GAP` honestly.)
+- **Anti-Ransomware Canary & Entropy Guard ([src/rules/ransomware_guard.c](src/rules/ransomware_guard.c))**: Opt-in `--canary-dir DIR` deploys hidden realistic decoy files (`.docx`, `.xlsx`, `.pdf`, `.pem`) with in-memory SHA-256 snapshots, Shannon entropy burst detection (`>=3` high-entropy writes in `<=2000ms`), automatic process-group freeze (`SIGSTOP` / `NtSuspendProcess` when `--quarantine-on-match` is enabled), and snapshot restoration.
+- **60s Behavioral Kill-Chain, C2 Detector & Firewall Builder ([src/rules/behavior_engine.c](src/rules/behavior_engine.c), [src/net/c2_detector.c](src/net/c2_detector.c), [src/net/firewall_builder.c](src/net/firewall_builder.c))**: Correlates credential access + archive staging/outbound connect within 60s across PID trees, flags supply-chain/LOLBin evasion (`npm`/`pip`/`uv`/`cargo`/`brew`, `xattr -d com.apple.quarantine`, PowerShell `-enc`), checks `CRITICAL_AGENTIC_ESCAPE` for MCP workspace escapes, detects low-jitter C2 beaconing / raw-IP scripts / unsigned DoH, and renders validated `nftables`/`iptables`/`pf`/`netsh` firewall rulesets (`--firewall-print` / `--firewall-apply` / `--firewall-rollback`).
 
 ### 2. Active Malware, Spyware & AI Agentic Protection (`kaal-updater`)
 - **Signed Updater ([src/updater/updater_core.c](src/updater/updater_core.c))**: Official ClamAV `.cvd`/`.cld` databases update via `freshclam` (auto-discovered across `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`, `PATH`, or `KAAL_FRESHCLAM_PATH`). Custom HTTPS YARA/NDJSON feeds require explicit `--manifest-url URL` and `--pubkey HEX` (no placeholder signing key is bundled) and perform Ed25519 + SHA-256 verification with atomic swap/rollback.
@@ -119,16 +121,27 @@ File scanning reads data without inducing NAND flash wear. [src/tbw.c](src/tbw.c
 
 ## Measured Benchmarks
 
-Measured on Linux `7.3.6-zen1-2-zen` (`x86_64`, NVMe SSD `nvme0n1`, `libclamav 1.5.5`, `KaalYara-Compat`) via [scripts/benchmark.sh](scripts/benchmark.sh):
+Measured on Linux `7.3.6-zen1-2-zen` (`x86_64`, NVMe SSD `nvme0n1`, `KaalYara-Compat`, optional `libclamav 1.5.5`) via [scripts/benchmark.sh](scripts/benchmark.sh):
+
+### Standalone C17 EDR (`-DENABLE_CLAMAV=OFF` — no signature DB overhead)
 
 | Mode / Workload | Elapsed Time | Peak RSS (Parent / Worker) | Read / Write I/O | SSD TBW Impact (`nvme0n1`) |
 | --- | --- | --- | --- | --- |
-| `--self-test` | `81 ms` | `3.16 MiB` / N/A | Inert marker | `0 TBW` |
-| `--duration 0 --no-signatures` | `1.41 s` | `51.52 MiB` / N/A | `0.00 MiB` read / `0.190 MiB` write | `0.000000239 TBW` |
-| 64 MiB Corpus (ClamAV 3.6M+ DB + YARA) | `25.27 s` | `51.82 MiB` / `976.6 MiB` | `64.00 MiB` read (`0` wear) / `0.189 MiB` write | `0.000000238 TBW` |
-| `--scan-apps --max-files 50` | `75.66 s` | `51.93 MiB` / `1.05 GiB` | `459.69 MiB` read (`0` wear) / `0.187 MiB` write | `0.000000235 TBW` |
+| `--self-test` | `67 ms` | `5.56 MiB` / N/A | Inert marker | `0 TBW` |
+| `--duration 0 --no-signatures` | `524 ms` | `36.34 MiB` / N/A | `0.05 MiB` read / `0.175 MiB` write | `0.000000220 TBW` |
+| 64 MiB Corpus (YARA + IOCs) | **`1.58 s`** | `36.38 MiB` / **`6.40 MiB`** | `64.00 MiB` read (`0` wear) / `0.175 MiB` write | `0.000000220 TBW` |
+| `--scan-apps --max-files 50` | **`3.39 s`** | `36.23 MiB` / **`101.60 MiB`** | `462.95 MiB` read (`0` wear) / `0.171 MiB` write | `0.000000215 TBW` |
 
-*(Compare against third-party tools in [docs/index.html](docs/index.html).)*
+### Full Build (`-DENABLE_CLAMAV=ON`, 3.64M+ ClamAV signatures + YARA + IOCs)
+
+| Mode / Workload | Elapsed Time | Peak RSS (Parent / Worker) | Read / Write I/O | SSD TBW Impact (`nvme0n1`) |
+| --- | --- | --- | --- | --- |
+| `--self-test` | `64 ms` | `3.57 MiB` / N/A | Inert marker | `0 TBW` |
+| `--duration 0 --no-signatures` | `584 ms` | `38.71 MiB` / N/A | `0.00 MiB` read / `0.175 MiB` write | `0.000000220 TBW` |
+| 64 MiB Corpus (ClamAV 3.64M DB + YARA) | `13.36 s` | `38.78 MiB` / `977.01 MiB` | `109.75 MiB` read (`0` wear) / `0.174 MiB` write | `0.000000220 TBW` |
+| `--scan-apps --max-files 50` | `61.00 s` | `38.66 MiB` / `1.05 GiB` | `462.95 MiB` read (`0` wear) / `0.171 MiB` write | `0.000000215 TBW` |
+
+*(Compare architectures & interactive SPA docs at https://kaal581993.github.io/KAALCLAMAV/.)*
 
 ---
 

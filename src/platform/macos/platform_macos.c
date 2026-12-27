@@ -149,8 +149,65 @@ void kaal_plat_audit_logs(struct kc_context *ctx) {
 }
 
 void kaal_plat_check_hidden_pids(struct kc_context *ctx) {
-    kc_emit_once(ctx, KC_GAP, "process.hidden_pid_unavailable", "macOS",
-                 "Cross-view hidden PID detection is Linux-only.");
+    if (!ctx)
+        return;
+    /* Cross-check PIDs returned by proc_listallpids() vs sysctl(KERN_PROC_ALL). */
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0};
+    size_t sz = 0;
+    if (sysctl(mib, 4, NULL, &sz, NULL, 0) < 0 || sz == 0) {
+        kc_emit_once(ctx, KC_GAP, "process.hidden_pid_unavailable", "macOS",
+                     "sysctl(KERN_PROC_ALL) sizing failed.");
+        return;
+    }
+    size_t alloc = sz + sz / 4 + 4096;
+    struct kinfo_proc *kprocs = malloc(alloc);
+    if (!kprocs)
+        return;
+    if (sysctl(mib, 4, kprocs, &alloc, NULL, 0) < 0) {
+        free(kprocs);
+        return;
+    }
+    size_t kn = alloc / sizeof(struct kinfo_proc);
+
+    int needed = proc_listallpids(NULL, 0);
+    if (needed <= 0) {
+        free(kprocs);
+        return;
+    }
+    pid_t *pids = calloc((size_t)needed + 64, sizeof(pid_t));
+    if (!pids) {
+        free(kprocs);
+        return;
+    }
+    int bytes = proc_listallpids(pids, (int)((needed + 64) * (int)sizeof(pid_t)));
+    int pn = bytes / (int)sizeof(pid_t);
+
+    struct kc_map libproc_map = {0};
+    if (kc_map_init(&libproc_map, (size_t)pn * 2 + 64)) {
+        for (int i = 0; i < pn; ++i) {
+            if (pids[i] > 0)
+                (void)kc_map_put(&libproc_map, (uint64_t)pids[i], 1);
+        }
+        unsigned diffs = 0;
+        for (size_t i = 0; i < kn; ++i) {
+            pid_t kp = kprocs[i].kp_proc.p_pid;
+            if (kp <= 0)
+                continue;
+            if (!kc_map_get(&libproc_map, (uint64_t)kp, NULL) && kill(kp, 0) == 0) {
+                char subj[64];
+                snprintf(subj, sizeof(subj), "pid=%d", kp);
+                kc_emit_once(ctx, KC_REVIEW, "process.hidden_pid_crossview", subj,
+                             "PID visible via sysctl(KERN_PROC_ALL) but absent from "
+                             "proc_listallpids().");
+                ++diffs;
+            }
+        }
+        kc_emit(ctx, KC_INFO, "process.hidden_pid_summary", "macOS",
+                "libproc=%d sysctl=%zu mismatches=%u", pn, kn, diffs);
+        kc_map_destroy(&libproc_map);
+    }
+    free(pids);
+    free(kprocs);
 }
 
 bool kaal_plat_watch_start(struct kc_context *ctx, const char **paths, size_t n,

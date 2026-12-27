@@ -397,3 +397,105 @@ bool kaal_quarantine_delete(const char *state_dir, const char *id, char *err, si
         snprintf(err, err_sz, "%s", strerror(errno));
     return ok;
 }
+
+#ifdef _WIN32
+#include <windows.h>
+typedef LONG(NTAPI *nt_proc_fn)(HANDLE);
+
+static bool win_proc_op(uint64_t pid, const char *fn_name, char *err, size_t err_sz) {
+    if (pid <= 4 || pid == (uint64_t)GetCurrentProcessId()) {
+        if (err && err_sz)
+            snprintf(err, err_sz, "Refusing to contain protected or self PID %llu",
+                     (unsigned long long)pid);
+        return false;
+    }
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    nt_proc_fn fn = ntdll ? (nt_proc_fn)(void *)GetProcAddress(ntdll, fn_name) : NULL;
+    if (!fn) {
+        if (err && err_sz)
+            snprintf(err, err_sz, "%s unavailable", fn_name);
+        return false;
+    }
+    HANDLE h = OpenProcess(PROCESS_SUSPEND_RESUME | PROCESS_TERMINATE, FALSE, (DWORD)pid);
+    if (!h) {
+        if (err && err_sz)
+            snprintf(err, err_sz, "OpenProcess(%llu) failed err=%lu", (unsigned long long)pid,
+                     (unsigned long)GetLastError());
+        return false;
+    }
+    LONG st = fn(h);
+    CloseHandle(h);
+    return st == 0;
+}
+#endif
+
+bool kaal_contain_freeze_pgid(uint64_t pgid, char *err, size_t err_sz) {
+#ifdef _WIN32
+    return win_proc_op(pgid, "NtSuspendProcess", err, err_sz);
+#else
+    if (pgid <= 1 || pgid == (uint64_t)getpid() || pgid == (uint64_t)getpgrp()) {
+        if (err && err_sz)
+            snprintf(err, err_sz, "Refusing to freeze protected or self PGID %llu",
+                     (unsigned long long)pgid);
+        return false;
+    }
+    if (kill(-(pid_t)pgid, SIGSTOP) == 0)
+        return true;
+    if (kill((pid_t)pgid, SIGSTOP) == 0)
+        return true;
+    if (err && err_sz)
+        snprintf(err, err_sz, "SIGSTOP failed for %llu: %s", (unsigned long long)pgid,
+                 strerror(errno));
+    return false;
+#endif
+}
+
+bool kaal_contain_resume_pgid(uint64_t pgid, char *err, size_t err_sz) {
+#ifdef _WIN32
+    return win_proc_op(pgid, "NtResumeProcess", err, err_sz);
+#else
+    if (pgid <= 1 || pgid == (uint64_t)getpid() || pgid == (uint64_t)getpgrp()) {
+        if (err && err_sz)
+            snprintf(err, err_sz, "Refusing to signal protected or self PGID %llu",
+                     (unsigned long long)pgid);
+        return false;
+    }
+    if (kill(-(pid_t)pgid, SIGCONT) == 0)
+        return true;
+    if (kill((pid_t)pgid, SIGCONT) == 0)
+        return true;
+    if (err && err_sz)
+        snprintf(err, err_sz, "SIGCONT failed for %llu: %s", (unsigned long long)pgid,
+                 strerror(errno));
+    return false;
+#endif
+}
+
+bool kaal_contain_terminate_pgid(uint64_t pgid, char *err, size_t err_sz) {
+#ifdef _WIN32
+    if (pgid <= 4 || pgid == (uint64_t)GetCurrentProcessId()) {
+        if (err && err_sz)
+            snprintf(err, err_sz, "Refusing to terminate protected or self PID");
+        return false;
+    }
+    HANDLE h = OpenProcess(PROCESS_TERMINATE, FALSE, (DWORD)pgid);
+    if (!h)
+        return false;
+    BOOL ok = TerminateProcess(h, 1);
+    CloseHandle(h);
+    return ok != FALSE;
+#else
+    if (pgid <= 1 || pgid == (uint64_t)getpid() || pgid == (uint64_t)getpgrp()) {
+        if (err && err_sz)
+            snprintf(err, err_sz, "Refusing to terminate protected or self PGID %llu",
+                     (unsigned long long)pgid);
+        return false;
+    }
+    if (kill(-(pid_t)pgid, SIGTERM) == 0 || kill((pid_t)pgid, SIGTERM) == 0)
+        return true;
+    if (err && err_sz)
+        snprintf(err, err_sz, "SIGTERM failed for %llu: %s", (unsigned long long)pgid,
+                 strerror(errno));
+    return false;
+#endif
+}

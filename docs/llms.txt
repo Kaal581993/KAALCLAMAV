@@ -1,31 +1,31 @@
 # KAALCLAMAV
 
-> KAALCLAMAV is a lightweight, open-source C17 antivirus, kernel-level threat monitor, AI agentic harness shield, and SSD TBW-aware scanner for Linux, Windows, and macOS.
+> KAALCLAMAV is a free, open-source C17 behavioral EDR, ransomware canary guard, AI agentic/MCP harness shield, atomic firewall builder, and SSD TBW-aware antivirus suite for Linux, Windows, and macOS.
 
-## Core Facts
+## Project Facts
 - Repository: https://github.com/Kaal581993/KAALCLAMAV
-- Website: https://kaal581993.github.io/KAALCLAMAV/
-- License: GNU GPL-2.0-or-later (with OpenSSL linking exception)
+- Documentation SPA: https://kaal581993.github.io/KAALCLAMAV/
 - Version: 0.2.1
-- Languages: C17 core engine & platform adapters; Qt6 C++17 decoupled UI over local JSON-RPC IPC
+- License: GNU GPL-2.0-or-later (with OpenSSL linking exception)
+- Language: C17 (+ optional Qt6 C++ desktop UI `kaalclamav-ui`; zero Python)
+- Standalone mode: `-DENABLE_CLAMAV=OFF` runs with zero external signature DB dependency
+- Default posture: Non-destructive report-only (`--quarantine-on-match` opt-in)
 
-## Key Capabilities
-- **Cross-Platform Kernel & Behavioral Monitoring (`kaal_platform.h`)**:
-  - Linux: `fanotify`/`inotify` real-time file watches, `/proc` hidden-PID & `memfd`/deleted-exe/RWX/`LD_PRELOAD` checks, optional CO-RE eBPF (`execve`, `ptrace`, `init_module`, `connect`).
-  - Windows: Win32 `Toolhelp32` process enumeration, Registry persistence (`Run`, `RunOnce`, `IFEO`), `FindFirstChangeNotificationW` directory watch (ETW not yet enabled).
-  - macOS: `libproc` process inspection, LaunchAgent/LaunchDaemon plist checks, real `CoreServices` `FSEvents` watcher.
-- **Malware, Spyware & Agentic Threat Detection (`kaal-updater`)**:
-  - Signed HTTPS updater (`libcurl` + OpenSSL Ed25519 + SHA-256) with atomic staging and rollback.
-  - YARA / KaalYara-Compat rules + NDJSON IOC feeds protecting AI agent harnesses (MCP configs, prompt-injection shell droppers, shell loops, credential theft, C2 beaconing, spyware capture).
-- **Complete System & Installed App Scans**:
-  - `--scan-full`: Multi-threaded system-wide ClamAV + YARA scan with exclusions.
-  - `--scan-apps`: Enumerates `dpkg`, `rpm`, `pacman` (`libalpm`), Flatpak, Snap, Windows Uninstall/Winget, and macOS `/Applications`.
-  - `--watch`: Real-time daemon mode + JSON-RPC IPC (`--ipc`).
-  - Reversible Quarantine Vault (`--quarantine-list`, `--quarantine-restore`, `--quarantine-delete`).
-- **SSD TBW Operation Consumption Metrics**:
-  - Probes NVMe/SATA SSDs (including Btrfs subvolumes) and meters zero-wear read bytes vs. write TBW consumed.
+## Core Capabilities
+- **Anti-Ransomware Canary & Entropy Guard** (`src/rules/ransomware_guard.c`): Hidden decoy files (`.docx`, `.xlsx`, `.pdf`, `.pem`), Shannon entropy burst detection (`>=3` high-entropy writes in `<=2000ms`), snapshot restore, opt-in `SIGSTOP`/`NtSuspendProcess` process-group freeze.
+- **60s Kill-Chain & AI/MCP Shield** (`src/rules/behavior_engine.c`): PID-tree correlation (credential access + staging/egress), LOLBin/supply-chain guard (`npm`, `pip`, `uv`, `cargo`, `brew`, `xattr -d com.apple.quarantine`, PowerShell `-enc`), structural `mcpServers` JSON inspection (Claude Desktop, Cursor, VS Code, Windsurf, Antigravity), and `CRITICAL_AGENTIC_ESCAPE`.
+- **C2 Detector** (`src/net/c2_detector.c`): Welford low-jitter beacon detection, raw-IP script heuristic, unsigned DoH check.
+- **Firewall Builder** (`src/net/firewall_builder.c`): Validated `nftables`/`iptables`/`pf`/`netsh` rulesets (`--firewall-print`, `--firewall-apply`, `--firewall-rollback`).
+- **Cross-View Anti-Rootkit**: Linux `/proc` vs `getpgid`, macOS `proc_listallpids` vs `sysctl(KERN_PROC_ALL)`, Windows `Toolhelp32` vs `EnumProcesses`.
+- **SSD TBW Wear Meter** (`src/tbw.c`): Zero-wear reads vs metered report/updater/quarantine writes on NVMe/SATA SSDs (including Btrfs subvolumes).
 
-## Install Commands
-- macOS (Homebrew Tap): `brew install Kaal581993/tap/kaalclamav`
-- Linux (Source): `git clone https://github.com/Kaal581993/KAALCLAMAV.git && cd KAALCLAMAV && make check`
-- Linux (Nix Flake): `nix run github:Kaal581993/KAALCLAMAV`
+## Measured Benchmarks (Linux x86_64, NVMe SSD nvme0n1)
+- Standalone (`-DENABLE_CLAMAV=OFF`) 64 MiB corpus: `1.58 s`, `6.4 MiB` worker RSS, `0.000000220 TBW`
+- Standalone `--scan-apps` (50 pkgs, `462.95 MiB` read): `3.39 s`, `101.6 MiB` worker RSS, `0.000000215 TBW`
+- Full (`-DENABLE_CLAMAV=ON`, 3.64M ClamAV DB) 64 MiB corpus: `13.36 s`, `977.0 MiB` worker RSS, `0.000000220 TBW`
+
+## Installation
+- Homebrew (live): `brew install Kaal581993/tap/kaalclamav`
+- Debian/Ubuntu: `curl -fsSL https://github.com/Kaal581993/KAALCLAMAV/releases/latest/download/kaalclamav-0.2.1-Linux.deb -o kaalclamav.deb && sudo apt install ./kaalclamav.deb`
+- Nix Flake: `nix run github:Kaal581993/KAALCLAMAV`
+- Source (standalone): `cmake -B build -DENABLE_CLAMAV=OFF -DKAAL_ENABLE_UI=OFF && cmake --build build -j && ctest --test-dir build`

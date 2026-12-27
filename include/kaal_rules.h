@@ -70,6 +70,9 @@ void kaal_behavior_inspect_cmdline(kaal_behavior_ctx_t *b, uint64_t pid, const c
                                    const char *exe, const char *cmdline);
 void kaal_behavior_inspect_mcp_file(kaal_behavior_ctx_t *b, const char *path);
 void kaal_behavior_scan_agentic_harnesses(kaal_behavior_ctx_t *b, const char *home_dir);
+bool kaal_behavior_check_mcp_escape(kaal_behavior_ctx_t *b, uint64_t pid, const char *comm,
+                                    const char *workspace_root, const char *target_path);
+bool kaal_behavior_is_supply_chain_lolbin(const char *parent_comm, const char *cmdline);
 
 #ifdef __cplusplus
 }

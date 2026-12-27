@@ -50,6 +50,7 @@ struct kc_config {
     const char *baseline_create, *baseline_check;
     const char *quarantine_restore_id, *quarantine_restore_to, *quarantine_delete_id;
     const char *export_logs_path;
+    const char *canary_dir;
     bool quarantine_list;
     uid_t desktop_uid;
 };

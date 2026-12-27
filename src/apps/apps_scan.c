@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "kaal_apps.h"
 #include "kaalclam.h"
+#ifdef KAAL_HAVE_CLAMAV
 #include <clamav.h>
+#endif
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -71,6 +73,7 @@ static void inspect_app_binary(struct app_ctx *ac, const char *pkg, const char *
         return;
 
     /* ClamAV descriptor scan */
+#ifdef KAAL_HAVE_CLAMAV
     if (ac->clam) {
         int fd = open(real, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
         if (fd >= 0) {
@@ -102,6 +105,7 @@ static void inspect_app_binary(struct app_ctx *ac, const char *pkg, const char *
             close(fd);
         }
     }
+#endif
 
     if (ac->yara) {
         if (kaal_yara_scan_file(ac->yara, real, ac->ctx) > 0)

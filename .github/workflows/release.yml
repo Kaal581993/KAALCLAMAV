@@ -28,12 +28,19 @@ jobs:
             libssl-dev libcurl4-openssl-dev libsystemd-dev libinput-dev libudev-dev \
             libbpf-dev libelf-dev libyara-dev qt6-base-dev rpm dpkg-dev
           sudo mkdir -p /etc/clamav/certs
-      - name: Build & Package DEB/RPM/TGZ
+      - name: Build & Package DEB/RPM/TGZ (with ClamAV backend)
         run: |
-          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake -B build -G Ninja -DENABLE_CLAMAV=ON -DCMAKE_BUILD_TYPE=Release
           cmake --build build -j
           ctest --test-dir build --output-on-failure
           cd build && cpack -G "DEB;RPM;TGZ"
+      - name: Build Standalone Portable TGZ (ENABLE_CLAMAV=OFF)
+        run: |
+          cmake -B build-standalone -G Ninja -DENABLE_CLAMAV=OFF -DKAAL_ENABLE_UI=OFF -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-standalone -j
+          ctest --test-dir build-standalone --output-on-failure
+          cd build-standalone && cpack -G "TGZ"
+          for f in kaalclamav-*.tar.gz; do mv "$f" "${f%.tar.gz}-standalone.tar.gz"; done
       - uses: actions/upload-artifact@v4
         with:
           name: linux-${{ matrix.arch }}
@@ -41,6 +48,7 @@ jobs:
             build/*.deb
             build/*.rpm
             build/*.tar.gz
+            build-standalone/*-standalone.tar.gz
 
   build-macos:
     runs-on: macos-latest
@@ -57,7 +65,7 @@ jobs:
       - name: Build & Archive
         run: |
           export PKG_CONFIG_PATH="$(brew --prefix openssl@3)/lib/pkgconfig:$(brew --prefix clamav)/lib/pkgconfig:$(brew --prefix curl)/lib/pkgconfig"
-          cmake -B build -DKAAL_ENABLE_UI=OFF -DCMAKE_BUILD_TYPE=Release
+          cmake -B build -DENABLE_CLAMAV=ON -DKAAL_ENABLE_UI=OFF -DCMAKE_BUILD_TYPE=Release
           cmake --build build -j
           ctest --test-dir build --output-on-failure
           cd build && cpack -G "TGZ"

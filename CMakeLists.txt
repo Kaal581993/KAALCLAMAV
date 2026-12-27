@@ -7,6 +7,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+option(ENABLE_CLAMAV "Link optional libclamav signature backend (OFF = standalone C17 EDR)" ON)
 option(KAAL_ENABLE_EBPF "Build optional Linux eBPF CO-RE probe" ON)
 option(KAAL_ENABLE_YARA "Use system libyara if available (else built-in KaalYara-Compat)" ON)
 option(KAAL_ENABLE_UI "Build decoupled Qt6 desktop UI" ON)
@@ -17,7 +18,9 @@ find_package(Threads REQUIRED)
 find_package(OpenSSL REQUIRED)
 find_package(CURL REQUIRED)
 
-pkg_check_modules(CLAMAV REQUIRED IMPORTED_TARGET libclamav)
+if(ENABLE_CLAMAV)
+    pkg_check_modules(CLAMAV IMPORTED_TARGET libclamav)
+endif()
 
 if(UNIX AND NOT APPLE)
     pkg_check_modules(SYSTEMD IMPORTED_TARGET libsystemd)
@@ -64,7 +67,10 @@ set(KAAL_CORE_SOURCES
     src/util.c
     src/rules/behavior_engine.c
     src/rules/ioc_feed.c
+    src/rules/ransomware_guard.c
     src/rules/yara_engine.c
+    src/net/c2_detector.c
+    src/net/firewall_builder.c
     src/updater/updater_core.c
     src/apps/apps_scan.c
 )
@@ -99,13 +105,18 @@ add_library(kaal_core STATIC ${KAAL_CORE_SOURCES})
 target_include_directories(kaal_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_definitions(kaal_core PUBLIC _GNU_SOURCE _FORTIFY_SOURCE=3)
 target_link_libraries(kaal_core PUBLIC
-    PkgConfig::CLAMAV
     OpenSSL::SSL
     OpenSSL::Crypto
     CURL::libcurl
     Threads::Threads
     $<$<NOT:$<BOOL:${MSVC}>>:m>
 )
+if(ENABLE_CLAMAV AND CLAMAV_FOUND)
+    target_compile_definitions(kaal_core PUBLIC KAAL_HAVE_CLAMAV=1)
+    target_link_libraries(kaal_core PUBLIC PkgConfig::CLAMAV)
+else()
+    message(STATUS "Building KAALCLAMAV in standalone C17 mode (libclamav disabled/absent)")
+endif()
 
 if(APPLE)
     target_link_libraries(kaal_core PUBLIC "-framework CoreServices")
