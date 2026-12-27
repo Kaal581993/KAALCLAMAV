@@ -59,7 +59,10 @@ brew install Kaal581993/tap/kaalclamav
 ### Linux (GitHub Releases / Nix / Source)
 ```sh
 # Debian / Ubuntu (.deb from GitHub Releases)
-curl -fsSL https://github.com/Kaal581993/KAALCLAMAV/releases/latest/download/kaalclamav-0.2.1-Linux.deb -o kaalclamav.deb && sudo apt install ./kaalclamav.deb
+curl -fsSL https://github.com/Kaal581993/KAALCLAMAV/releases/latest/download/kaalclamav-0.2.2-Linux.deb -o kaalclamav.deb && sudo apt install ./kaalclamav.deb
+
+# Standalone Portable Linux Tarball (no libclamav required)
+curl -fsSL https://github.com/Kaal581993/KAALCLAMAV/releases/latest/download/kaalclamav-0.2.2-Linux-standalone.tar.gz | tar -xz
 
 # Nix Flake
 nix run github:Kaal581993/KAALCLAMAV
@@ -112,7 +115,22 @@ Launch the daemon and decoupled Qt6 UI:
 ./build/kaalclamav --quarantine-list
 ./build/kaalclamav --quarantine-restore <id>
 ./build/kaalclamav --quarantine-delete <id>
+
+# Export redacted diagnostic logs (also available via "Send Logs..." in the Qt6 UI)
+./build/kaalclamav --export-logs kaalclamav-diagnostics.json
+
+# Arm ransomware decoy canaries during --watch
+./build/kaalclamav --watch --canary-dir "$HOME/Documents"
+
+# Preview & validate a safe local firewall ruleset (nftables/iptables/pf/netsh)
+./build/kaalclamav --firewall-print --firewall-block-ip 203.0.113.10/32 --firewall-isolate-uid 1050
 ```
+
+### What's New in v0.2.2
+- **Standalone C17 EDR (`-DENABLE_CLAMAV=OFF`):** Optional `libclamav` backend; scans 64 MiB in `1.58 s` with `6.40 MiB` worker RSS.
+- **Anti-Ransomware Canary & Entropy Guard** (`src/rules/ransomware_guard.c`), **60s PID-tree kill-chain + supply-chain/MCP shield** (`src/rules/behavior_engine.c`), **C2 detector** (`src/net/c2_detector.c`), and **atomic firewall builder** (`src/net/firewall_builder.c`).
+- **Cleaner runtime telemetry:** Stripped trailing newlines & downgraded libinput timer-lag warnings to `KC_INFO`, skipped Chromium `Singleton*` fake symlinks, reported broken symlinks as `KC_INFO`, clarified ClamAV soft `av.scan_limit` messages, raised default scan budgets (`512 MiB` file / `4096 MiB` total), and added friendly `scan_already_running` UI feedback.
+- **Cross-view anti-rootkit parity:** Added macOS `sysctl(KERN_PROC_ALL)` vs `proc_listallpids` and Windows `EnumProcesses` vs `Toolhelp32`.
 
 ### 4. SSD TBW Operation Consumption Metrics
 File scanning reads data without inducing NAND flash wear. [src/tbw.c](src/tbw.c) detects **NVMe SSD**, **SATA SSD**, **HDD**, or **tmpfs** (including Btrfs subvolume resolution via `/proc/self/mountinfo`), accounts for zero-wear read bytes vs. report/updater/quarantine writes, applies WAF estimation (`1.2x`), and emits `tbw.summary` JSONL + CLI + Qt6 UI wear metrics.

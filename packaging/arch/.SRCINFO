@@ -1,6 +1,6 @@
 pkgbase = kaalclamav
 	pkgdesc = Cross-platform C17 antivirus, eBPF/kernel monitor, SSD TBW meter, and agentic threat suite
-	pkgver = 0.2.1
+	pkgver = 0.2.2
 	pkgrel = 1
 	url = https://github.com/Kaal581993/KAALCLAMAV
 	arch = x86_64
@@ -21,7 +21,7 @@ pkgbase = kaalclamav
 	depends = qt6-base
 	provides = kaalclam
 	conflicts = kaalclam
-	source = kaalclamav-0.2.1.tar.gz::https://github.com/Kaal581993/KAALCLAMAV/archive/refs/tags/v0.2.1.tar.gz
+	source = kaalclamav-0.2.2.tar.gz::https://github.com/Kaal581993/KAALCLAMAV/archive/refs/tags/v0.2.2.tar.gz
 	sha256sums = dcb20ca356defe6fbe069165f94ddd3c2f2f748a0020f11faf49c794ff4213c0
 
 pkgname = kaalclamav

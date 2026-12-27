@@ -23,7 +23,7 @@
         "alternateName": "KaalClam",
         "operatingSystem": "Linux, Windows, macOS",
         "applicationCategory": "SecurityApplication",
-        "softwareVersion": "0.2.1",
+        "softwareVersion": "0.2.2",
         "license": "https://www.gnu.org/licenses/old-licenses/gpl-2.0.html",
         "downloadUrl": "https://github.com/Kaal581993/KAALCLAMAV/releases",
         "offers": {
@@ -90,7 +90,7 @@
         </div>
       </div>
       <div class="top-actions">
-        <span class="badge ok">v0.2.1 · GPL-2.0+</span>
+        <span class="badge ok">v0.2.2 · GPL-2.0+</span>
         <a class="btn primary" href="https://github.com/Kaal581993/KAALCLAMAV/releases">Releases</a>
         <a class="btn" href="https://github.com/Kaal581993/KAALCLAMAV">GitHub</a>
       </div>
@@ -124,7 +124,7 @@
           <div class="terminal-card" aria-label="Example KAALCLAMAV CLI output">
             <div class="terminal-dots"><span></span><span></span><span></span></div>
 <pre style="margin:0"><span class="t-mu">$</span> kaalclamav --scan-apps --export-logs report.json
-<span class="t-cy">KAALCLAMAV 0.2.1</span> (standalone C17 EDR)
+<span class="t-cy">KAALCLAMAV 0.2.2</span> (standalone C17 EDR)
 <span class="t-ok">[ok]</span> KaalYara-Compat + NDJSON IOCs loaded
 <span class="t-ok">[ok]</span> 60s PID-tree kill-chain + C2 detector armed
 <span class="t-ok">[ok]</span> MCP configs checked (Claude/Cursor/Code/Windsurf)
@@ -239,7 +239,7 @@
           <p>Captured directly via <code>scripts/benchmark.sh</code> on Linux <code>7.3.6-zen1-2-zen</code> comparing standalone C17 EDR (<code>-DENABLE_CLAMAV=OFF</code>) vs. full 3.64M-signature ClamAV backend (<code>-DENABLE_CLAMAV=ON</code>).</p>
           <div tabindex="0" role="region" aria-labelledby="bench-cap" class="table-wrapper">
             <table>
-              <caption id="bench-cap">KAALCLAMAV v0.2.1 measured scan latency, peak RSS, and SSD TBW consumption</caption>
+              <caption id="bench-cap">KAALCLAMAV v0.2.2 measured scan latency, peak RSS, and SSD TBW consumption</caption>
               <thead>
                 <tr>
                   <th>Workload</th>
@@ -362,7 +362,7 @@
           <h3>macOS / Linux (Homebrew Tap)</h3>
           <div class="code-box"><button type="button" class="copy-btn">Copy</button><code>brew install Kaal581993/tap/kaalclamav</code></div>
           <h3>Debian / Ubuntu (.deb from GitHub Releases)</h3>
-          <div class="code-box"><button type="button" class="copy-btn">Copy</button><code>curl -fsSL https://github.com/Kaal581993/KAALCLAMAV/releases/latest/download/kaalclamav-0.2.1-Linux.deb -o kaalclamav.deb &amp;&amp; sudo apt install ./kaalclamav.deb</code></div>
+          <div class="code-box"><button type="button" class="copy-btn">Copy</button><code>curl -fsSL https://github.com/Kaal581993/KAALCLAMAV/releases/latest/download/kaalclamav-0.2.2-Linux.deb -o kaalclamav.deb &amp;&amp; sudo apt install ./kaalclamav.deb</code></div>
           <h3>NixOS / Nix Flake (Standalone C17 EDR)</h3>
           <div class="code-box"><button type="button" class="copy-btn">Copy</button><code>nix run github:Kaal581993/KAALCLAMAV</code></div>
           <h3>Build from Source (Standalone, No libclamav Required)</h3>
@@ -407,7 +407,7 @@ make check &amp;&amp; ./build/kaalclamav --watch --ipc &amp; ./build/ui/kaalclam
   </main>
 
   <footer>
-    <span>KAALCLAMAV v0.2.1 · GNU GPL-2.0-or-later with OpenSSL exception</span>
+    <span>KAALCLAMAV v0.2.2 · GNU GPL-2.0-or-later with OpenSSL exception</span>
     <span><a href="faq.html">Static FAQ</a> · <a href="llms.txt">llms.txt</a> · <a href="sitemap.xml">sitemap.xml</a> · <a href="https://github.com/Kaal581993/KAALCLAMAV/blob/main/SECURITY.md">Security Policy</a></span>
   </footer>
 

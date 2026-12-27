@@ -1,5 +1,5 @@
 #define MyAppName "KAALCLAMAV"
-#define MyAppVersion "0.2.1"
+#define MyAppVersion "0.2.2"
 #define MyAppPublisher "KAALCLAMAV Project"
 #define MyAppURL "https://github.com/Kaal581993/KAALCLAMAV"
 
@@ -11,7 +11,7 @@ AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
 DefaultDirName={autopf}\KAALCLAMAV
 DefaultGroupName={#MyAppName}
-OutputBaseFilename=KAALCLAMAV-0.2.1-win64-setup
+OutputBaseFilename=KAALCLAMAV-0.2.2-win64-setup
 Compression=lzma2
 SolidCompression=yes
 ArchitecturesAllowed=x64compatible
