@@ -125,9 +125,15 @@ static void li_log(struct libinput *li, enum libinput_log_priority priority, con
     struct kc_input *in = libinput_get_user_data(li);
     char message[2048];
     vsnprintf(message, sizeof(message), fmt, args);
-    if (priority >= LIBINPUT_LOG_PRIORITY_ERROR)
-        kc_emit_once(in->c, KC_REVIEW, "input.libinput_diagnostic", message,
+    size_t len = strlen(message);
+    while (len > 0 && (message[len - 1] == '\n' || message[len - 1] == '\r'))
+        message[--len] = '\0';
+    if (priority >= LIBINPUT_LOG_PRIORITY_ERROR) {
+        bool lag_noise = strstr(message, "your system is too slow") != NULL ||
+                         strstr(message, "log rate limit exceeded") != NULL;
+        kc_emit_once(in->c, lag_noise ? KC_INFO : KC_REVIEW, "input.libinput_diagnostic", message,
                      "Independent libinput context: %s", message);
+    }
 }
 static void bus_open(struct kc_input *in) {
     uid_t original = geteuid();

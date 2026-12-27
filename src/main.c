@@ -82,8 +82,8 @@ static void usage(FILE *out) {
         "  --quarantine-delete ID  Permanently delete quarantined item ID and exit\n\n"
         "Limits, SSD TBW & IPC:\n"
         "  --scan-timeout SEC      Engine time budget per file (default 20)\n"
-        "  --max-file-mb MB        File scan size limit (default 256)\n"
-        "  --max-total-mb MB       Total input-file byte budget (default 1024)\n"
+        "  --max-file-mb MB        File scan size limit (default 512)\n"
+        "  --max-total-mb MB       Total input-file byte budget (default 4096)\n"
         "  --max-files COUNT       File-count budget (default 5000)\n"
         "  --max-report-mb MB      Stop before report exceeds this limit (default 64)\n"
         "  --ssd-rated-tbw TB      Rated SSD endurance in TBW for wear % (default 600)\n"
@@ -131,8 +131,8 @@ static int config(struct kc_config *c, int argc, char **argv) {
         c->scan_threads = 8;
     c->max_files = 5000;
     c->journal_hours = 24;
-    c->max_file_bytes = 256 * KC_MIB;
-    c->max_total_bytes = 1024 * KC_MIB;
+    c->max_file_bytes = 512 * KC_MIB;
+    c->max_total_bytes = 4096 * KC_MIB;
     c->max_report_bytes = 64 * KC_MIB;
     c->ssd_rated_tbw_tb = 600;
     c->update = true;
@@ -281,7 +281,7 @@ static int config(struct kc_config *c, int argc, char **argv) {
             c->duration = 0;
             if (c->max_files == 5000)
                 c->max_files = 500000;
-            if (c->max_total_bytes == 1024 * KC_MIB)
+            if (c->max_total_bytes == 4096 * KC_MIB)
                 c->max_total_bytes = 65536 * KC_MIB;
             break;
         case OPT_SCAN_APPS:
@@ -1334,7 +1334,15 @@ int main(int argc, char **argv) {
         if (!observing && !worker)
             break;
         if (observing && now >= next_audit) {
+#ifdef KAAL_HAVE_LIBINPUT
+            if (input)
+                kc_input_tick(input, 0);
+#endif
             kaal_plat_audit_processes(c);
+#ifdef KAAL_HAVE_LIBINPUT
+            if (input)
+                kc_input_tick(input, 0);
+#endif
             if (++rounds % 5 == 0) {
                 kaal_plat_audit_kernel(c);
                 kaal_plat_audit_persistence(c);

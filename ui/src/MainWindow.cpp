@@ -594,8 +594,11 @@ void MainWindow::startScanMode(const QString &mode) {
     QJsonObject r = m_ipc.callSync("scan.start", QJsonObject{{"mode", mode}}, 1500);
     if (!r["ok"].toBool()) {
         QString err = r["error"].toString();
-        m_scanStatusLabel->setText("Scan start status: " + err);
-        appendLog("Scan start failed: " + err);
+        QString msg = (err == "scan_already_running")
+                          ? "A scan is already running — wait for it to finish or click Cancel Scan."
+                          : "Scan start status: " + err;
+        m_scanStatusLabel->setText(msg);
+        appendLog(msg);
     } else {
         m_scanStatusLabel->setText("Started " + mode + " scan...");
         appendLog("Daemon accepted " + mode + " scan.");

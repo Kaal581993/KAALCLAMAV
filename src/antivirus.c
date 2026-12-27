@@ -526,7 +526,8 @@ static void scan_fd(struct scan_walk *w, int fd, const char *path) {
         ++c->stats.limits;
 #ifdef KAAL_HAVE_CLAMAV
         kc_emit(c, KC_GAP, "av.scan_limit", path,
-                "Engine result=%s; coverage incomplete, not a malware identification.",
+                "ClamAV soft scan/parser limit reached (overall_result=%s); coverage incomplete, "
+                "not a malware identification.",
                 cl_strerror((cl_error_t)result));
 #else
         kc_emit(c, KC_GAP, "av.scan_limit", path, "Standalone scan limit reached.");
@@ -651,6 +652,16 @@ static void scan_walk(struct scan_walk *w, const char *path, unsigned depth, str
     }
     char real[PATH_MAX];
     if (!realpath(path, real)) {
+        if (S_ISLNK(st.st_mode) && errno == ENOENT) {
+            const char *leaf = strrchr(path, '/');
+            leaf = leaf ? leaf + 1 : path;
+            if (!strcmp(leaf, "SingletonCookie") || !strcmp(leaf, "SingletonLock") ||
+                !strcmp(leaf, "SingletonSocket"))
+                return;
+            kc_emit_once(w->c, KC_INFO, "av.dangling_symlink", path,
+                         "Broken symlink target does not exist; skipped.");
+            return;
+        }
         kc_emit_once(w->c, KC_GAP, "av.resolve_failed", path, "%s", strerror(errno));
         return;
     }
