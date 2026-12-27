@@ -22,6 +22,6 @@ pkgbase = kaalclamav
 	provides = kaalclam
 	conflicts = kaalclam
 	source = kaalclamav-0.2.2.tar.gz::https://github.com/Kaal581993/KAALCLAMAV/archive/refs/tags/v0.2.2.tar.gz
-	sha256sums = dcb20ca356defe6fbe069165f94ddd3c2f2f748a0020f11faf49c794ff4213c0
+	sha256sums = 4b2ca009e523e3f2eb62572342c425fe3d0ccbb74055ef31854a529da7af4802
 
 pkgname = kaalclamav
