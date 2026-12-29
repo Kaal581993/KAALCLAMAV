@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(KAALCLAMAV VERSION 0.2.2 LANGUAGES C CXX)
+project(KAALCLAMAV VERSION 2.0.0 LANGUAGES C CXX)
 
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -11,6 +11,7 @@ option(ENABLE_CLAMAV "Link optional libclamav signature backend (OFF = standalon
 option(KAAL_ENABLE_EBPF "Build optional Linux eBPF CO-RE probe" ON)
 option(KAAL_ENABLE_YARA "Use system libyara if available (else built-in KaalYara-Compat)" ON)
 option(KAAL_ENABLE_UI "Build decoupled Qt6 desktop UI" ON)
+option(KAAL_ENABLE_RUST "Build and link Rust C-ABI ports via rust/kaal-rust-core" ON)
 option(KAAL_SANITIZE "Enable ASan + UBSan" OFF)
 
 find_package(PkgConfig REQUIRED)
@@ -148,6 +149,45 @@ endif()
 if(YARA_FOUND)
     target_compile_definitions(kaal_core PUBLIC KAAL_HAVE_YARA=1)
     target_link_libraries(kaal_core PUBLIC PkgConfig::YARA)
+endif()
+
+find_program(CARGO_BIN cargo)
+if(KAAL_ENABLE_RUST AND CARGO_BIN AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/rust/kaal-rust-core/Cargo.toml")
+    set(KAAL_RUST_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/rust/kaal-rust-core/Cargo.toml")
+    if(MSVC)
+        set(KAAL_RUST_STATICLIB "${CMAKE_CURRENT_SOURCE_DIR}/rust/kaal-rust-core/target/release/kaal_rust_core.lib")
+    else()
+        set(KAAL_RUST_STATICLIB "${CMAKE_CURRENT_SOURCE_DIR}/rust/kaal-rust-core/target/release/libkaal_rust_core.a")
+    endif()
+    add_custom_command(
+        OUTPUT "${KAAL_RUST_STATICLIB}"
+        COMMAND "${CARGO_BIN}" build --release --manifest-path "${KAAL_RUST_MANIFEST}"
+        DEPENDS
+            "${CMAKE_CURRENT_SOURCE_DIR}/rust/kaal-rust-core/Cargo.toml"
+            "${CMAKE_CURRENT_SOURCE_DIR}/rust/kaal-rust-core/src/lib.rs"
+            "${CMAKE_CURRENT_SOURCE_DIR}/rust/algorithms-rs/src/port.rs"
+            "${CMAKE_CURRENT_SOURCE_DIR}/rust/algorithms-rs/src/lib.rs"
+            "${CMAKE_CURRENT_SOURCE_DIR}/rust/ransomware-guard-rs/src/port.rs"
+            "${CMAKE_CURRENT_SOURCE_DIR}/rust/ransomware-guard-rs/src/lib.rs"
+            "${CMAKE_CURRENT_SOURCE_DIR}/rust/firewall-builder-rs/src/port.rs"
+            "${CMAKE_CURRENT_SOURCE_DIR}/rust/firewall-builder-rs/src/lib.rs"
+            "${CMAKE_CURRENT_SOURCE_DIR}/rust/behavior-engine-rs/src/port.rs"
+            "${CMAKE_CURRENT_SOURCE_DIR}/rust/behavior-engine-rs/src/lib.rs"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        COMMENT "Building verified Rust C-ABI static library libkaal_rust_core"
+    )
+    add_custom_target(kaal_rust_bridge ALL DEPENDS "${KAAL_RUST_STATICLIB}")
+    add_dependencies(kaal_core kaal_rust_bridge)
+    target_compile_definitions(kaal_core PUBLIC KAAL_HAVE_RUST_BRIDGE=1)
+    target_link_libraries(kaal_core PUBLIC "${KAAL_RUST_STATICLIB}")
+    if(WIN32)
+        target_link_libraries(kaal_core PUBLIC ws2_32 userenv bcrypt ntdll)
+    elseif(NOT APPLE)
+        target_link_libraries(kaal_core PUBLIC ${CMAKE_DL_LIBS})
+    endif()
+    message(STATUS "KAALCLAMAV Rust C-ABI bridge enabled (${KAAL_RUST_STATICLIB})")
+else()
+    message(STATUS "Building KAALCLAMAV without Rust bridge (cargo absent or KAAL_ENABLE_RUST=OFF)")
 endif()
 
 # Main CLI / Daemon binary

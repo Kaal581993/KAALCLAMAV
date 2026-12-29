@@ -1,0 +1,96 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "../..",
+  "unit": "src/rules/ransomware_guard.c",
+  "language": "c",
+  "kind": "c-abi",
+  "crate_name": "ransomware-guard-rs",
+  "exports": [
+    {
+      "name": "kaal_shannon_entropy",
+      "file": "src/rules/ransomware_guard.c",
+      "line": 42,
+      "params": [
+        {
+          "name": "buf",
+          "ts_type": "bytes",
+          "optional": false,
+          "rest": false,
+          "native_type": "const uint8_t*"
+        },
+        {
+          "name": "len",
+          "ts_type": "len:0",
+          "optional": false,
+          "rest": false,
+          "native_type": "size_t"
+        }
+      ],
+      "returns": "number",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "double",
+      "prototype": "double kaal_shannon_entropy(const uint8_t *buf, size_t len)"
+    }
+  ],
+  "classes": [],
+  "js_only": [
+    {
+      "name": "kaal_ransomware_create",
+      "file": "src/rules/ransomware_guard.c",
+      "line": 59,
+      "reason": "passes a pointer (`struct kc_context*`): ownership must be designed"
+    },
+    {
+      "name": "kaal_ransomware_destroy",
+      "file": "src/rules/ransomware_guard.c",
+      "line": 68,
+      "reason": "passes a pointer (`kaal_ransomware_guard_t*`): ownership must be designed"
+    },
+    {
+      "name": "kaal_ransomware_deploy_canaries",
+      "file": "src/rules/ransomware_guard.c",
+      "line": 94,
+      "reason": "passes a pointer (`kaal_ransomware_guard_t*`): ownership must be designed"
+    },
+    {
+      "name": "kaal_ransomware_is_canary",
+      "file": "src/rules/ransomware_guard.c",
+      "line": 168,
+      "reason": "passes a pointer (`const kaal_ransomware_guard_t*`): ownership must be designed"
+    },
+    {
+      "name": "kaal_ransomware_restore_canary",
+      "file": "src/rules/ransomware_guard.c",
+      "line": 172,
+      "reason": "passes a pointer (`kaal_ransomware_guard_t*`): ownership must be designed"
+    },
+    {
+      "name": "kaal_ransomware_check_canaries",
+      "file": "src/rules/ransomware_guard.c",
+      "line": 193,
+      "reason": "passes a pointer (`kaal_ransomware_guard_t*`): ownership must be designed"
+    },
+    {
+      "name": "kaal_ransomware_remove_canaries",
+      "file": "src/rules/ransomware_guard.c",
+      "line": 216,
+      "reason": "passes a pointer (`kaal_ransomware_guard_t*`): ownership must be designed"
+    },
+    {
+      "name": "kaal_ransomware_on_entropy_sample",
+      "file": "src/rules/ransomware_guard.c",
+      "line": 227,
+      "reason": "passes a pointer (`kaal_ransomware_guard_t*`): ownership must be designed"
+    },
+    {
+      "name": "kaal_ransomware_on_write",
+      "file": "src/rules/ransomware_guard.c",
+      "line": 264,
+      "reason": "passes a pointer (`kaal_ransomware_guard_t*`): ownership must be designed"
+    }
+  ],
+  "end_state": "replace"
+}

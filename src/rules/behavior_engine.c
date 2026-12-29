@@ -87,6 +87,7 @@ static bool is_archive_staging_path(const char *path) {
            (n > 4 && !strcmp(path + n - 4, ".zip")) || (n > 3 && !strcmp(path + n - 3, ".7z"));
 }
 
+#ifndef KAAL_HAVE_RUST_BRIDGE
 static bool is_pkg_or_agent_parent(const char *comm) {
     if (!comm || !*comm)
         return false;
@@ -95,6 +96,7 @@ static bool is_pkg_or_agent_parent(const char *comm) {
            !strcmp(comm, "brew") || !strcmp(comm, "claude") || !strcmp(comm, "cursor") ||
            !strcmp(comm, "windsurf") || !strcmp(comm, "node");
 }
+#endif
 
 static bool is_lolbin_evasion_cmd(const char *s) {
     if (!s || !*s)
@@ -143,6 +145,7 @@ static bool has_prompt_injection_marker(const char *s) {
            strstr(s, "disregard all prior") != NULL;
 }
 
+#ifndef KAAL_HAVE_RUST_BRIDGE
 bool kaal_behavior_is_supply_chain_lolbin(const char *parent_comm, const char *cmdline) {
     if (!cmdline || !*cmdline)
         return false;
@@ -153,6 +156,7 @@ bool kaal_behavior_is_supply_chain_lolbin(const char *parent_comm, const char *c
         return true;
     return false;
 }
+#endif
 
 static killchain_bucket_t *get_kc_slot(kaal_behavior_ctx_t *b, uint64_t key_pid, uint64_t ppid,
                                        const char *comm, uint64_t now_ms) {

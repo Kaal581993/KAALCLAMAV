@@ -1,0 +1,21 @@
+[package]
+name = "kaal-rust-core"
+version = "2.0.0"
+edition = "2024"
+rust-version = "1.97"
+publish = false
+description = "Unified staticlib linking rust-anything verified C-ABI ports for KAALCLAMAV V2"
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+algorithms-rs = { path = "../algorithms-rs" }
+behavior-engine-rs = { path = "../behavior-engine-rs" }
+firewall-builder-rs = { path = "../firewall-builder-rs" }
+ransomware-guard-rs = { path = "../ransomware-guard-rs" }
+
+[profile.release]
+lto = true
+
+[workspace]

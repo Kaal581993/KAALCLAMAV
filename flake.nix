@@ -16,7 +16,7 @@
         in {
           default = pkgs.stdenv.mkDerivation {
             pname = "kaalclamav";
-            version = "0.2.2";
+            version = "2.0.0";
             src = self;
 
             nativeBuildInputs = [ pkgs.cmake pkgs.ninja pkgs.pkg-config ];

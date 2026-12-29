@@ -59,10 +59,10 @@ brew install Kaal581993/tap/kaalclamav
 ### Linux (GitHub Releases / Nix / Source)
 ```sh
 # Debian / Ubuntu (.deb from GitHub Releases)
-curl -fsSL https://github.com/Kaal581993/KAALCLAMAV/releases/latest/download/kaalclamav-0.2.2-Linux.deb -o kaalclamav.deb && sudo apt install ./kaalclamav.deb
+curl -fsSL https://github.com/Kaal581993/KAALCLAMAV/releases/latest/download/kaalclamav-2.0.0-Linux.deb -o kaalclamav.deb && sudo apt install ./kaalclamav.deb
 
 # Standalone Portable Linux Tarball (no libclamav required)
-curl -fsSL https://github.com/Kaal581993/KAALCLAMAV/releases/latest/download/kaalclamav-0.2.2-Linux-standalone.tar.gz | tar -xz
+curl -fsSL https://github.com/Kaal581993/KAALCLAMAV/releases/latest/download/kaalclamav-2.0.0-Linux-standalone.tar.gz | tar -xz
 
 # Nix Flake
 nix run github:Kaal581993/KAALCLAMAV
@@ -126,8 +126,9 @@ Launch the daemon and decoupled Qt6 UI:
 ./build/kaalclamav --firewall-print --firewall-block-ip 203.0.113.10/32 --firewall-isolate-uid 1050
 ```
 
-### What's New in v0.2.2
-- **Standalone C17 EDR (`-DENABLE_CLAMAV=OFF`):** Optional `libclamav` backend; scans 64 MiB in `1.58 s` with `6.40 MiB` worker RSS.
+### What's New in v2.0.0
+- **Hybrid C17 + Rust C-ABI Core (`rust/kaal-rust-core`):** Ported and verified standalone computational security primitives to `#![forbid(unsafe_code)]` Rust using `rust-anything` (`874/874` exact recorded behavioral matches across `algorithms-rs`, `ransomware-guard-rs`, `firewall-builder-rs`, and `behavior-engine-rs`), linked statically via `KAAL_ENABLE_RUST=ON` (`KAAL_HAVE_RUST_BRIDGE=1`) with automatic C fallback when Cargo is absent.
+- **Standalone C17 + Rust EDR (`-DENABLE_CLAMAV=OFF`):** Optional `libclamav` backend; runs with zero external signature DB dependency.
 - **Anti-Ransomware Canary & Entropy Guard** (`src/rules/ransomware_guard.c`), **60s PID-tree kill-chain + supply-chain/MCP shield** (`src/rules/behavior_engine.c`), **C2 detector** (`src/net/c2_detector.c`), and **atomic firewall builder** (`src/net/firewall_builder.c`).
 - **Cleaner runtime telemetry:** Stripped trailing newlines & downgraded libinput timer-lag warnings to `KC_INFO`, skipped Chromium `Singleton*` fake symlinks, reported broken symlinks as `KC_INFO`, clarified ClamAV soft `av.scan_limit` messages, raised default scan budgets (`512 MiB` file / `4096 MiB` total), and added friendly `scan_already_running` UI feedback.
 - **Cross-view anti-rootkit parity:** Added macOS `sysctl(KERN_PROC_ALL)` vs `proc_listallpids` and Windows `EnumProcesses` vs `Toolhelp32`.

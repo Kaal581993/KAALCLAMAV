@@ -21,6 +21,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
       - name: Install build & packaging deps
         run: |
           sudo apt-get update
@@ -55,6 +56,7 @@ jobs:
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
       - name: Install Homebrew deps
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"

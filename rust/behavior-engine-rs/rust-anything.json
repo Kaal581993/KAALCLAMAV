@@ -1,0 +1,84 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "../..",
+  "unit": "src/rules/behavior_engine.c",
+  "language": "c",
+  "kind": "c-abi",
+  "crate_name": "behavior-engine-rs",
+  "exports": [
+    {
+      "name": "kaal_behavior_is_supply_chain_lolbin",
+      "file": "src/rules/behavior_engine.c",
+      "line": 146,
+      "params": [
+        {
+          "name": "parent_comm",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "const char*"
+        },
+        {
+          "name": "cmdline",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "const char*"
+        }
+      ],
+      "returns": "boolean",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "bool",
+      "prototype": "bool kaal_behavior_is_supply_chain_lolbin(const char *parent_comm, const char *cmdline)"
+    }
+  ],
+  "classes": [],
+  "js_only": [
+    {
+      "name": "kaal_behavior_create",
+      "file": "src/rules/behavior_engine.c",
+      "line": 38,
+      "reason": "passes a pointer (`struct kc_context*`): ownership must be designed"
+    },
+    {
+      "name": "kaal_behavior_destroy",
+      "file": "src/rules/behavior_engine.c",
+      "line": 48,
+      "reason": "passes a pointer (`kaal_behavior_ctx_t*`): ownership must be designed"
+    },
+    {
+      "name": "kaal_behavior_check_mcp_escape",
+      "file": "src/rules/behavior_engine.c",
+      "line": 197,
+      "reason": "passes a pointer (`kaal_behavior_ctx_t*`): ownership must be designed"
+    },
+    {
+      "name": "kaal_behavior_ingest_event",
+      "file": "src/rules/behavior_engine.c",
+      "line": 218,
+      "reason": "passes a pointer (`kaal_behavior_ctx_t*`): ownership must be designed"
+    },
+    {
+      "name": "kaal_behavior_inspect_cmdline",
+      "file": "src/rules/behavior_engine.c",
+      "line": 308,
+      "reason": "passes a pointer (`kaal_behavior_ctx_t*`): ownership must be designed"
+    },
+    {
+      "name": "kaal_behavior_inspect_mcp_file",
+      "file": "src/rules/behavior_engine.c",
+      "line": 342,
+      "reason": "passes a pointer (`kaal_behavior_ctx_t*`): ownership must be designed"
+    },
+    {
+      "name": "kaal_behavior_scan_agentic_harnesses",
+      "file": "src/rules/behavior_engine.c",
+      "line": 434,
+      "reason": "passes a pointer (`kaal_behavior_ctx_t*`): ownership must be designed"
+    }
+  ],
+  "end_state": "replace"
+}

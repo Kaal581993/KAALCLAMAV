@@ -1,0 +1,108 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "../..",
+  "unit": "src/algorithms.c",
+  "language": "c",
+  "kind": "c-abi",
+  "crate_name": "algorithms-rs",
+  "exports": [
+    {
+      "name": "kc_hash_bytes",
+      "file": "src/algorithms.c",
+      "line": 6,
+      "params": [
+        {
+          "name": "data",
+          "ts_type": "bytes",
+          "optional": false,
+          "rest": false,
+          "native_type": "const void*"
+        },
+        {
+          "name": "n",
+          "ts_type": "len:0",
+          "optional": false,
+          "rest": false,
+          "native_type": "size_t"
+        }
+      ],
+      "returns": "int",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "uint64_t",
+      "prototype": "uint64_t kc_hash_bytes(const void *data, size_t n)"
+    }
+  ],
+  "classes": [],
+  "js_only": [
+    {
+      "name": "kc_map_init",
+      "file": "src/algorithms.c",
+      "line": 22,
+      "reason": "passes a pointer (`struct kc_map*`): ownership must be designed"
+    },
+    {
+      "name": "kc_map_destroy",
+      "file": "src/algorithms.c",
+      "line": 36,
+      "reason": "passes a pointer (`struct kc_map*`): ownership must be designed"
+    },
+    {
+      "name": "kc_map_get",
+      "file": "src/algorithms.c",
+      "line": 40,
+      "reason": "passes a pointer (`const struct kc_map*`): ownership must be designed"
+    },
+    {
+      "name": "kc_map_put",
+      "file": "src/algorithms.c",
+      "line": 55,
+      "reason": "passes a pointer (`struct kc_map*`): ownership must be designed"
+    },
+    {
+      "name": "kc_ac_init",
+      "file": "src/algorithms.c",
+      "line": 117,
+      "reason": "passes a pointer (`struct kc_ac*`): ownership must be designed"
+    },
+    {
+      "name": "kc_ac_add",
+      "file": "src/algorithms.c",
+      "line": 124,
+      "reason": "passes a pointer (`struct kc_ac*`): ownership must be designed"
+    },
+    {
+      "name": "kc_ac_build",
+      "file": "src/algorithms.c",
+      "line": 158,
+      "reason": "passes a pointer (`struct kc_ac*`): ownership must be designed"
+    },
+    {
+      "name": "kc_ac_feed",
+      "file": "src/algorithms.c",
+      "line": 197,
+      "reason": "passes a pointer (`const struct kc_ac*`): ownership must be designed"
+    },
+    {
+      "name": "kc_ac_flags",
+      "file": "src/algorithms.c",
+      "line": 213,
+      "reason": "passes a pointer (`const struct kc_ac*`): ownership must be designed"
+    },
+    {
+      "name": "kc_ac_destroy",
+      "file": "src/algorithms.c",
+      "line": 236,
+      "reason": "passes a pointer (`struct kc_ac*`): ownership must be designed"
+    },
+    {
+      "name": "kc_patterns_init",
+      "file": "src/algorithms.c",
+      "line": 245,
+      "reason": "passes a pointer (`struct kc_ac*`): ownership must be designed"
+    }
+  ],
+  "end_state": "replace"
+}

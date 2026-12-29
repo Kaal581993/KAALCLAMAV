@@ -1,0 +1,50 @@
+{
+  "unit": "src/rules/behavior_engine.c",
+  "files": 1,
+  "fingerprint": "07fb4ed9a369c262",
+  "file_sha256": {
+    "src/rules/behavior_engine.c": "22ec11e6c372430b76e4e928a6dc077c4c34f49f5230e1fcd12197d1a20ee924"
+  },
+  "closure": 2,
+  "producer": {
+    "version": "6.4.1",
+    "sha256": "a11cc5ef16158c990e85cc5fbe4ca66081d89f458b132caa323884f46aeafa36",
+    "target": "x86_64-linux"
+  },
+  "loosened": {
+    "float_tolerance": null,
+    "ignore_key_order": false,
+    "messages": false,
+    "no_messages": false
+  },
+  "time_zone": {
+    "TZ": null,
+    "localtime": "Asia/Kolkata"
+  },
+  "locale": {
+    "LC_ALL": null,
+    "LC_CTYPE": null,
+    "LC_MESSAGES": null,
+    "LANG": "en_IN"
+  },
+  "cases": 244,
+  "cases_hash": "c3cc775691e03ff3",
+  "generated": 244,
+  "dropped": 0,
+  "inapplicable": 0,
+  "explored": [],
+  "sources": true,
+  "runtime": {
+    "program": "cc",
+    "version": "cc (GCC) 16.2.1 20260810"
+  },
+  "invocation": {
+    "args": [
+      "record",
+      "rust/behavior-engine-rs",
+      "--inputs",
+      "/home/kaal/.gemini/antigravity-cli/brain/7289e205-a52c-4edb-9d9e-c5ad223849f9/scratch/behavior_inputs.jsonl"
+    ],
+    "cwd": "../.."
+  }
+}

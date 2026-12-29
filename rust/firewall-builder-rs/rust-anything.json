@@ -1,0 +1,77 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "../..",
+  "unit": "src/net/firewall_builder.c",
+  "language": "c",
+  "kind": "c-abi",
+  "crate_name": "firewall-builder-rs",
+  "exports": [
+    {
+      "name": "kaal_fw_validate_ip_or_cidr",
+      "file": "src/net/firewall_builder.c",
+      "line": 43,
+      "params": [
+        {
+          "name": "ip",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "const char*"
+        }
+      ],
+      "returns": "boolean",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "bool",
+      "prototype": "bool kaal_fw_validate_ip_or_cidr(const char *ip)"
+    }
+  ],
+  "classes": [],
+  "js_only": [
+    {
+      "name": "kaal_fw_backend_name",
+      "file": "src/net/firewall_builder.c",
+      "line": 10,
+      "reason": "returns a pointer (`const char*`): no parameter has its pointee type; who frees it must be designed"
+    },
+    {
+      "name": "kaal_fw_policy_default",
+      "file": "src/net/firewall_builder.c",
+      "line": 25,
+      "reason": "passes a pointer (`kaal_fw_policy_t*`): ownership must be designed"
+    },
+    {
+      "name": "kaal_fw_policy_add_blocked_ip",
+      "file": "src/net/firewall_builder.c",
+      "line": 59,
+      "reason": "passes a pointer (`kaal_fw_policy_t*`): ownership must be designed"
+    },
+    {
+      "name": "kaal_fw_policy_add_isolated_uid",
+      "file": "src/net/firewall_builder.c",
+      "line": 68,
+      "reason": "passes a pointer (`kaal_fw_policy_t*`): ownership must be designed"
+    },
+    {
+      "name": "kaal_fw_render",
+      "file": "src/net/firewall_builder.c",
+      "line": 85,
+      "reason": "passes a pointer (`const kaal_fw_policy_t*`): ownership must be designed"
+    },
+    {
+      "name": "kaal_fw_apply",
+      "file": "src/net/firewall_builder.c",
+      "line": 224,
+      "reason": "passes a pointer (`const kaal_fw_policy_t*`): ownership must be designed"
+    },
+    {
+      "name": "kaal_fw_rollback",
+      "file": "src/net/firewall_builder.c",
+      "line": 271,
+      "reason": "reads the environment (`geteuid`): the recording would hold this machine's value"
+    }
+  ],
+  "end_state": "replace"
+}

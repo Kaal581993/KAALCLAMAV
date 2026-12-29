@@ -28,7 +28,7 @@ install: all
 	$(CMAKE) --install $(BUILD_DIR)
 
 dist:
-	git archive --format=tar.gz --prefix=KAALCLAMAV-0.2.2/ -o KAALCLAMAV-0.2.2-source.tar.gz HEAD
+	git archive --format=tar.gz --prefix=KAALCLAMAV-2.0.0/ -o KAALCLAMAV-2.0.0-source.tar.gz HEAD
 
 clean:
 	rm -rf $(BUILD_DIR) $(BUILD_DIR)-asan KaalClam kaalclamav

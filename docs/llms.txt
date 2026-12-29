@@ -5,7 +5,7 @@
 ## Project Facts
 - Repository: https://github.com/Kaal581993/KAALCLAMAV
 - Documentation SPA: https://kaal581993.github.io/KAALCLAMAV/
-- Version: 0.2.2
+- Version: 2.0.0
 - License: GNU GPL-2.0-or-later (with OpenSSL linking exception)
 - Language: C17 (+ optional Qt6 C++ desktop UI `kaalclamav-ui`; zero Python)
 - Standalone mode: `-DENABLE_CLAMAV=OFF` runs with zero external signature DB dependency
@@ -26,6 +26,6 @@
 
 ## Installation
 - Homebrew (live): `brew install Kaal581993/tap/kaalclamav`
-- Debian/Ubuntu: `curl -fsSL https://github.com/Kaal581993/KAALCLAMAV/releases/latest/download/kaalclamav-0.2.2-Linux.deb -o kaalclamav.deb && sudo apt install ./kaalclamav.deb`
+- Debian/Ubuntu: `curl -fsSL https://github.com/Kaal581993/KAALCLAMAV/releases/latest/download/kaalclamav-2.0.0-Linux.deb -o kaalclamav.deb && sudo apt install ./kaalclamav.deb`
 - Nix Flake: `nix run github:Kaal581993/KAALCLAMAV`
 - Source (standalone): `cmake -B build -DENABLE_CLAMAV=OFF -DKAAL_ENABLE_UI=OFF && cmake --build build -j && ctest --test-dir build`

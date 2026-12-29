@@ -40,6 +40,7 @@ void kaal_fw_policy_default(kaal_fw_policy_t *policy) {
     policy->default_drop_outbound = false;
 }
 
+#ifndef KAAL_HAVE_RUST_BRIDGE
 bool kaal_fw_validate_ip_or_cidr(const char *ip) {
     if (!ip || !*ip || strlen(ip) > 63)
         return false;
@@ -55,6 +56,7 @@ bool kaal_fw_validate_ip_or_cidr(const char *ip) {
     }
     return true;
 }
+#endif
 
 bool kaal_fw_policy_add_blocked_ip(kaal_fw_policy_t *policy, const char *ip_or_cidr) {
     if (!policy || policy->blocked_ip_count >= KAAL_FW_MAX_ENTRIES)

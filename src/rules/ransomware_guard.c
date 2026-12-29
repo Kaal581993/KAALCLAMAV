@@ -39,6 +39,7 @@ struct kaal_ransomware_guard {
     rw_burst_t bursts[RW_MAX_BURST_PIDS];
 };
 
+#ifndef KAAL_HAVE_RUST_BRIDGE
 double kaal_shannon_entropy(const uint8_t *buf, size_t len) {
     if (!buf || len == 0)
         return 0.0;
@@ -55,6 +56,7 @@ double kaal_shannon_entropy(const uint8_t *buf, size_t len) {
     }
     return entropy;
 }
+#endif
 
 kaal_ransomware_guard_t *kaal_ransomware_create(struct kc_context *ctx, bool auto_freeze) {
     kaal_ransomware_guard_t *rg = calloc(1, sizeof(*rg));

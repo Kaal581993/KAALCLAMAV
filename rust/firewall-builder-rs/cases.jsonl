@@ -1,0 +1,220 @@
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["  padded  "], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["emoji 👍🏽 mix"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["﻿bom"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["trailing."], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["hello world"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["HELLO"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["a😀b😀c"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": [".leading"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["hello"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["a:b:c"], "ok": true}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["./x/**/*.json"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["line1\nline2"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["straße"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["abcHELLO"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["hellohello world"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["abc"], "ok": true}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["tab\tseparated"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["ns:key.path"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["a..ba:b:c"], "ok": true}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": [":"], "ok": true}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["a"], "ok": true}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["ab"], "ok": true}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": [""], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["日本語のテキストa..b"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["key_name-1"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["a./x/**/*.json"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["line1\nline2日本語のテキスト"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["İstanbul"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["tab\tseparateda..b"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["😀"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["é"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["a..b"], "ok": true}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["a..bİstanbul"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["a:b:cΣΊΣΥΦΟΣ"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["src/a/b.ts"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["straßetrailing."], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["{name} has {count} items"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["a.b.cünïcödé"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["ΣΊΣΥΦΟΣ"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["a.b.c"], "ok": true}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["日本語のテキストΣΊΣΥΦΟΣ"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["line1\nline2﻿bom"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["日本語のテキスト"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["😀hello"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["hellokey_name-1"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["hello worlda..b"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["Hello World"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["日本語のテキスト.leading"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["a.b.ctab\tseparated"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["ünïcödé"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": [":a..b"], "ok": true}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["hello worldünïcödé"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["  padded  :"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["İstanbulkey_name-1"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["a..b😀"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["line1\nline2Hello World"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["😀abc"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["ΣΊΣΥΦΟΣtrailing."], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["./x/**/*.jsona"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["日本語のテキスト﻿bom"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["  padded  .leading"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["a.b.cΣΊΣΥΦΟΣ"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["éline1\nline2"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["a:b:c.leading"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["éab"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["aline1\nline2"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["ünïcödé:"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["ésrc/a/b.ts"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["tab\tseparatedabc"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["{name} has {count} itemsstraße"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": [":Hello World"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["hellosrc/a/b.ts"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["ünïcödéhello world"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["﻿bomİstanbul"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["﻿boma"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["  padded  İstanbul"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["Hello World./x/**/*.json"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["İstanbulé"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["İstanbulhello world"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["hello world./x/**/*.json"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["tab\tseparatedİstanbul"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["  padded  a:b:c"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": [".leadinga..b"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["atab\tseparated"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["Hello Worlda.b.c"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["key_name-1emoji 👍🏽 mix"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["emoji 👍🏽 mixline1\nline2"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["key_name-1hello world"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["ünïcödétab\tseparated"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["abemoji 👍🏽 mix"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["a.b.c./x/**/*.json"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["abc./x/**/*.json"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["😀./x/**/*.json"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["Hello Worldhello world"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["straßeHELLO"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["ΣΊΣΥΦΟΣabc"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": [":line1\nline2"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["emoji 👍🏽 mix日本語のテキスト"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["straßeünïcödé"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["aa..b"], "ok": true}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["a😀b😀cHELLO"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["trailing.  padded  "], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["a:b:ca😀b😀c"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["aab"], "ok": true}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["straße./x/**/*.json"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["{name} has {count} items😀"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["hello worldline1\nline2"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["a😀b😀chello world"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["a😀b😀ca:b:c"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["﻿bom:"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["ΣΊΣΥΦΟΣtab\tseparated"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["😀.leading"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["HELLOtab\tseparated"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": [".leading./x/**/*.json"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["line1\nline2HELLO"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["abcünïcödé"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["ns:key.pathhello world"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["hellohello"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": [":a😀b😀c"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["abhello world"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["key_name-1src/a/b.ts"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["ünïcödéa..b"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["😀ΣΊΣΥΦΟΣ"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["line1\nline2:"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["abHELLO"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["😀hello world"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["Hello Worlda..b"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["HELLO:"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["tab\tseparatedsrc/a/b.ts"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["a..ba.b.c"], "ok": true}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["ns:key.pathsrc/a/b.ts"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["key_name-1﻿bom"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["abc﻿bom"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["HELLO﻿bom"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["日本語のテキスト日本語のテキスト"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["﻿bomé"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": [":﻿bom"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["a:b:c./x/**/*.json"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["ünïcödéabc"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["é﻿bom"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["a😀b😀cns:key.path"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": [":a:b:c"], "ok": true}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["tab\tseparatedhello world"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["日本語のテキスト{name} has {count} items"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["{name} has {count} itemsa😀b😀c"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["a.b.cstraße"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["  padded  ns:key.path"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["hello world{name} has {count} items"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["ΣΊΣΥΦΟΣ:"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["İstanbultab\tseparated"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["hello world  padded  "], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["😀a..b"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["Hello Worldkey_name-1"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["a:b:c﻿bom"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["HELLOline1\nline2"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["./x/**/*.jsona..b"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["key_name-1tab\tseparated"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["a.b.c:"], "ok": true}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["emoji 👍🏽 mix:"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["tab\tseparated﻿bom"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["a😀b😀c./x/**/*.json"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["src/a/b.tsabc"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": [".leadingab"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["﻿bomns:key.path"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["src/a/b.tsstraße"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["日本語のテキストHello World"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["abΣΊΣΥΦΟΣ"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["ünïcödé  padded  "], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["  padded  abc"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["straßekey_name-1"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["{name} has {count} itemsa"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["tab\tseparated😀"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["emoji 👍🏽 mix{name} has {count} items"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["ünïcödé日本語のテキスト"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["a😀b😀c:"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["a..ba"], "ok": true}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["trailing.ΣΊΣΥΦΟΣ"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["a..bab"], "ok": true}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["😀ns:key.path"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": [":key_name-1"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["aemoji 👍🏽 mix"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["trailing.a:b:c"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["😀key_name-1"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["./x/**/*.jsona😀b😀c"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["{name} has {count} itemsHello World"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["ns:key.path.leading"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["﻿bomHello World"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["a:b:c:"], "ok": true}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["ab./x/**/*.json"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["ΣΊΣΥΦΟΣ  padded  "], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["﻿bomemoji 👍🏽 mix"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["hello world﻿bom"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["src/a/b.ts./x/**/*.json"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["a😀b😀cΣΊΣΥΦΟΣ"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["straßeİstanbul"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["emoji 👍🏽 mixa..b"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["a😀b😀csrc/a/b.ts"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["a.b.ca"], "ok": true}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["./x/**/*.jsonΣΊΣΥΦΟΣ"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["a😀b😀cünïcödé"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["héllo wörld"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["👍🏽 thumbs"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["日本語"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["ılık ırmak"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["👨‍👩‍👧 family"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["a b"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["a😀b"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["a²b x½ y①"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["aⅠb Ⅻ"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["a𐐀b 𝐀bc"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["कि ٣٤"], "ok": false}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["192.168.1.1"], "ok": true,"from":{"source":"inputs","line":1,"file":"/home/kaal/.gemini/antigravity-cli/brain/7289e205-a52c-4edb-9d9e-c5ad223849f9/scratch/fw_inputs.jsonl"}}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["10.0.0.0/8"], "ok": true,"from":{"source":"inputs","line":2,"file":"/home/kaal/.gemini/antigravity-cli/brain/7289e205-a52c-4edb-9d9e-c5ad223849f9/scratch/fw_inputs.jsonl"}}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["2001:db8::1/64"], "ok": true,"from":{"source":"inputs","line":3,"file":"/home/kaal/.gemini/antigravity-cli/brain/7289e205-a52c-4edb-9d9e-c5ad223849f9/scratch/fw_inputs.jsonl"}}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["10.0.0.1/24/32"], "ok": false,"from":{"source":"inputs","line":4,"file":"/home/kaal/.gemini/antigravity-cli/brain/7289e205-a52c-4edb-9d9e-c5ad223849f9/scratch/fw_inputs.jsonl"}}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": [""], "ok": false,"from":{"source":"inputs","line":5,"file":"/home/kaal/.gemini/antigravity-cli/brain/7289e205-a52c-4edb-9d9e-c5ad223849f9/scratch/fw_inputs.jsonl"}}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": [null], "ok": false,"from":{"source":"inputs","line":6,"file":"/home/kaal/.gemini/antigravity-cli/brain/7289e205-a52c-4edb-9d9e-c5ad223849f9/scratch/fw_inputs.jsonl"}}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["not-an-ip"], "ok": false,"from":{"source":"inputs","line":7,"file":"/home/kaal/.gemini/antigravity-cli/brain/7289e205-a52c-4edb-9d9e-c5ad223849f9/scratch/fw_inputs.jsonl"}}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["192.168.1.1; rm -rf /"], "ok": false,"from":{"source":"inputs","line":8,"file":"/home/kaal/.gemini/antigravity-cli/brain/7289e205-a52c-4edb-9d9e-c5ad223849f9/scratch/fw_inputs.jsonl"}}
+{"fn": "kaal_fw_validate_ip_or_cidr", "args": ["1111111111111111111111111111111111111111111111111111111111111111"], "ok": false,"from":{"source":"inputs","line":9,"file":"/home/kaal/.gemini/antigravity-cli/brain/7289e205-a52c-4edb-9d9e-c5ad223849f9/scratch/fw_inputs.jsonl"}}

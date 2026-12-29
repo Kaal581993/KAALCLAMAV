@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef KAAL_HAVE_RUST_BRIDGE
 uint64_t kc_hash_bytes(const void *data, size_t n) {
     const unsigned char *p = data;
     uint64_t h = UINT64_C(14695981039346656037);
@@ -12,6 +13,7 @@ uint64_t kc_hash_bytes(const void *data, size_t n) {
     }
     return h;
 }
+#endif
 static uint64_t mix(uint64_t x) {
     x ^= x >> 30;
     x *= UINT64_C(0xbf58476d1ce4e5b9);
