@@ -4,9 +4,9 @@
 
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
-    app.setApplicationName("kaalclamav-ui");
-    app.setOrganizationName("KAALCLAMAV");
-    app.setDesktopFileName("kaalclamav");
+    app.setApplicationName("kaal-security-agent-ui");
+    app.setOrganizationName("KAAL Security Agent");
+    app.setDesktopFileName("kaal-security-agent");
     app.setWindowIcon(QIcon(":/icons/kaalclamav.png"));
     app.setStyle("Fusion");
     MainWindow w;

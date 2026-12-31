@@ -195,6 +195,7 @@ endif()
 
 # Main CLI / Daemon binary
 add_executable(kaalclamav src/main.c)
+set_target_properties(kaalclamav PROPERTIES OUTPUT_NAME kaal-security-agent)
 target_link_libraries(kaalclamav PRIVATE kaal_core)
 
 # Standalone updater daemon
@@ -257,14 +258,11 @@ include(GNUInstallDirs)
 install(TARGETS kaalclamav kaal-updater RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(DIRECTORY rules/ DESTINATION ${CMAKE_INSTALL_DATADIR}/kaalclamav/rules)
 if(UNIX AND NOT APPLE)
-    install(FILES "${KAAL_REPO_ROOT}/packaging/appimage/kaalclamav.desktop"
+    install(FILES "${KAAL_REPO_ROOT}/packaging/appimage/kaal-security-agent.desktop"
             DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
     install(FILES "${KAAL_REPO_ROOT}/docs/kaalclamav-logo.png"
             DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/256x256/apps
-            RENAME kaalclamav.png)
-endif()
-if(UNIX)
-    install(CODE "execute_process(COMMAND ${CMAKE_COMMAND} -E create_symlink kaalclamav \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/KaalClam\")")
+            RENAME kaal-security-agent.png)
 endif()
 
 # CPack configuration

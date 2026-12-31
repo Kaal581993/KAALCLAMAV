@@ -28,7 +28,7 @@
 #endif
 
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
-    setWindowTitle("KAALCLAMAV Security Suite");
+    setWindowTitle("KAAL Security Agent");
     resize(1180, 760);
     applyDarkTheme();
     setupUi();
@@ -43,7 +43,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     m_pollTimer.start(1500);
 
     m_ipc.ensureDaemonRunning();
-    appendLog("KAALCLAMAV UI initialized; connected to local daemon IPC.");
+    appendLog("KAAL Security Agent UI initialized; connected to local daemon IPC.");
     refreshStatus();
     refreshQuarantine();
 }
@@ -198,7 +198,7 @@ void MainWindow::setupUi() {
     logoLbl->setStyleSheet("border:none;");
     logoLbl->setPixmap(QPixmap(":/icons/kaalclamav.png")
                            .scaled(38, 38, Qt::KeepAspectRatio, Qt::SmoothTransformation));
-    auto *brand = new QLabel("KAALCLAMAV\nKernel & Agentic Shield", brandBox);
+    auto *brand = new QLabel("KAAL Security Agent\nKernel & Agentic Shield", brandBox);
     brand->setStyleSheet("border:none; font-size:13px; font-weight:800; color:#58a6ff;");
     brandLay->addWidget(logoLbl);
     brandLay->addWidget(brand, 1);
@@ -504,7 +504,7 @@ void MainWindow::refreshStatus() {
                 "font-weight:700;")
             .arg(scanning ? "#1f6feb" : "#238636"));
 
-    m_engineVal->setText(QString("KAALCLAMAV v%1\nYARA: %2\nAuto-Quarantine: %3")
+    m_engineVal->setText(QString("KAAL Security Agent v%1\nYARA: %2\nAuto-Quarantine: %3")
                              .arg(res["version"].toString())
                              .arg(res["yara_backend"].toString())
                              .arg(res["quarantine_on_match"].toBool() ? "Opted-In" : "Report-Only"));
@@ -719,10 +719,10 @@ void MainWindow::openSendLogsDialog() {
 
     connect(saveBtn, &QPushButton::clicked, &dlg, [&]() {
         QString defaultName =
-            QString("kaalclamav-logs-%1.json")
+            QString("kaal-security-agent-logs-%1.json")
                 .arg(QDateTime::currentDateTime().toString("yyyyMMdd-hhmmss"));
         QString path = QFileDialog::getSaveFileName(
-            &dlg, "Save KAALCLAMAV Diagnostic Logs",
+            &dlg, "Save KAAL Security Agent Diagnostic Logs",
             QDir::homePath() + "/" + defaultName, "JSON Files (*.json)");
         if (path.isEmpty())
             return;
@@ -741,7 +741,7 @@ void MainWindow::openSendLogsDialog() {
     });
     connect(ghBtn, &QPushButton::clicked, &dlg, [&]() {
         QDesktopServices::openUrl(
-            QUrl("https://github.com/Kaal581993/KAALCLAMAV/issues/new"));
+            QUrl("https://github.com/Kaal581993/KAAL_SHANI_Security_Agent/issues/new"));
     });
     connect(closeBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
     dlg.exec();

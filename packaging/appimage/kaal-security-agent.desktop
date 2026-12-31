@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=KAAL Security Agent
+Comment=Hybrid Rust/C17 AI agent security suite, kernel monitor, and privacy shield
+Exec=kaal-security-agent-ui
+Icon=kaal-security-agent
+Categories=System;Security;Utility;
+Terminal=false

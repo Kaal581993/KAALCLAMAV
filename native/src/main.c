@@ -55,9 +55,9 @@ static void stop_handler(int signal_number) {
 
 static void usage(FILE *out) {
     fputs(
-        "KAALCLAMAV (kaalclamav) " KC_VERSION
+        "KAAL Security Agent (kaal-security-agent) " KC_VERSION
         " — Cross-platform kernel, spyware & agentic threat suite (C)\n"
-        "Usage: kaalclamav [options]\n\n"
+        "Usage: kaal-security-agent [options]\n\n"
         "Scan & Monitor Modes:\n"
         "  --duration SEC          Observe input/system for SEC seconds (default 300; 0=snapshot)\n"
         "  --watch                 Real-time daemon mode (fanotify/eBPF/ETW + periodic sweeps)\n"
@@ -260,7 +260,7 @@ static int config(struct kc_config *c, int argc, char **argv) {
             usage(stdout);
             return 1;
         case OPT_VERSION:
-            puts("KAALCLAMAV " KC_VERSION);
+            puts("KAAL Security Agent " KC_VERSION);
             return 1;
         case OPT_SELF_TEST: {
             int r = kc_selftest_av();
@@ -1236,9 +1236,9 @@ int main(int argc, char **argv) {
     sigemptyset(&sa.sa_mask);
     sigaction(SIGINT, &sa, NULL);
     sigaction(SIGTERM, &sa, NULL);
-    printf("KAALCLAMAV %s\nReport: %s\n", KC_VERSION, c->cfg.report);
+    printf("KAAL Security Agent %s\nReport: %s\n", KC_VERSION, c->cfg.report);
     fflush(stdout);
-    kc_emit(c, KC_INFO, "run.started", "KAALCLAMAV",
+    kc_emit(c, KC_INFO, "run.started", "KAAL Security Agent",
             "version=%s hands_off_assumed=%d duration_seconds=%u watch=%d scan_full=%d "
             "scan_apps=%d yara=%s",
             KC_VERSION, c->cfg.hands_off, c->cfg.duration, c->cfg.watch, c->cfg.scan_full,
@@ -1410,7 +1410,7 @@ finish: {
             (unsigned long long)tbw.write_bytes, (unsigned long long)tbw.estimated_nand_bytes,
             tbw.tbw_consumed, tbw.rated_tbw_pct, tbw.zero_wear_read_only);
     kc_emit(
-        c, KC_INFO, "run.summary", "KAALCLAMAV",
+        c, KC_INFO, "run.summary", "KAAL Security Agent",
         "signature_matches=%llu review_findings=%llu unavailable_findings=%llu scanned_files=%llu "
         "scan_limit_alerts=%llu quarantined=%llu.",
         (unsigned long long)c->stats.malware, (unsigned long long)c->stats.review,

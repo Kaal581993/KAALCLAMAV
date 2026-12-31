@@ -63,10 +63,13 @@ bool IpcClient::ensureDaemonRunning(const QString &daemonBinary) {
     if (bin.isEmpty()) {
         QString appDir = QCoreApplication::applicationDirPath();
         QStringList candidates = {
+            appDir + "/kaal-security-agent",
+            appDir + "/../kaal-security-agent",
+            QDir::currentPath() + "/build-native/kaal-security-agent",
+            QDir::currentPath() + "/build/kaal-security-agent",
+            QDir::currentPath() + "/kaal-security-agent",
+            QStandardPaths::findExecutable("kaal-security-agent"),
             appDir + "/kaalclamav",
-            appDir + "/../kaalclamav",
-            QDir::currentPath() + "/build/kaalclamav",
-            QDir::currentPath() + "/kaalclamav",
             QStandardPaths::findExecutable("kaalclamav"),
         };
         for (const QString &c : candidates) {
