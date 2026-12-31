@@ -14,7 +14,7 @@
 #include <stdio.h>
 #include <sys/types.h>
 
-#define KC_VERSION "2.0.0"
+#define KC_VERSION "2.1.0"
 #define KC_MAX_PATHS 128
 #define KC_MAX_EXCLUDES 64
 #define KC_MAX_DEVICES 128
