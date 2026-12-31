@@ -1,0 +1,23 @@
+# Created using KAAL-SHANI-Security release metadata
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.9.0.schema.json
+
+PackageIdentifier: Kaal581993.KAAL-SHANI-Security
+PackageVersion: 2.1.0
+InstallerType: zip
+NestedInstallerType: portable
+NestedInstallerFiles:
+  - RelativeFilePath: kaal-shani.exe
+    PortableCommandAlias: kaal-shani
+  - RelativeFilePath: shani-mcp-proxy.exe
+    PortableCommandAlias: shani-mcp-proxy
+  - RelativeFilePath: shani-netguard.exe
+    PortableCommandAlias: shani-netguard
+  - RelativeFilePath: shani-hwshield.exe
+    PortableCommandAlias: shani-hwshield
+ReleaseDate: 2026-12-31
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/Kaal581993/KAAL_SHANI_Security_Agent/releases/download/v2.1.0/kaal-shani-v2.1.0-x86_64-pc-windows-msvc.zip
+    InstallerSha256: 6C11626B930BEE142B88C17D6773DC800AF77E0CF2C1E32C760F8E6ED517593F
+ManifestType: installer
+ManifestVersion: 1.9.0
