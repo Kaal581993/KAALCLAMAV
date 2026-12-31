@@ -624,6 +624,7 @@ static pid_t start_worker(struct kc_context *c, int *readfd) {
         return 0;
     }
     if (pid == 0) {
+        signal(SIGPIPE, SIG_IGN);
         close(pipefd[0]);
         (void)setpgid(0, 0);
         int status = kc_av_worker(c, pipefd[1]);
@@ -679,9 +680,14 @@ static bool reap_worker(struct kc_context *c, pid_t *pid, int *readfd) {
     } else
         kc_emit(c, KC_GAP, "av.worker_incomplete", "scan",
                 "Worker ended without complete statistics; signature coverage is incomplete.");
-    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
+    if (WIFSIGNALED(status))
         kc_emit(c, KC_GAP, "av.worker_status", "scan",
-                "worker_wait_status=%d; review preceding scan errors.", status);
+                "worker terminated by signal=%d (%s); review preceding scan errors.",
+                WTERMSIG(status), strsignal(WTERMSIG(status)));
+    else if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
+        kc_emit(c, KC_GAP, "av.worker_status", "scan",
+                "worker_wait_status=%d exit_code=%d; review preceding scan errors.", status,
+                WIFEXITED(status) ? WEXITSTATUS(status) : -1);
     return true;
 }
 
@@ -1230,6 +1236,7 @@ int main(int argc, char **argv) {
         (void)kaal_plat_init(c, &ipc_state->plat_caps);
     }
 
+    signal(SIGPIPE, SIG_IGN);
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
     sa.sa_handler = stop_handler;
