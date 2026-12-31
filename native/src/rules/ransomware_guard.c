@@ -226,11 +226,23 @@ void kaal_ransomware_remove_canaries(kaal_ransomware_guard_t *rg) {
     rg->canary_count = 0;
 }
 
+static bool is_scanner_temp_path(const char *path) {
+    if (!path || !*path)
+        return false;
+    return strncmp(path, "/tmp/clamav-", 12) == 0 ||
+           strncmp(path, "/var/tmp/clamav-", 16) == 0 ||
+           strncmp(path, "/tmp/kaalclam-", 14) == 0 ||
+           strncmp(path, "/tmp/kaal-security-", 19) == 0 ||
+           strstr(path, "/clamav-") != NULL;
+}
+
 kaal_rw_verdict_t kaal_ransomware_on_entropy_sample(kaal_ransomware_guard_t *rg, uint64_t pid,
                                                     uint64_t pgid, const char *comm,
                                                     const char *path, double entropy_bits,
                                                     uint64_t now_ms) {
     if (!rg)
+        return KAAL_RW_OK;
+    if (is_scanner_temp_path(path))
         return KAAL_RW_OK;
     if (entropy_bits < RW_HIGH_ENTROPY_BITS)
         return KAAL_RW_OK;
@@ -267,6 +279,8 @@ kaal_rw_verdict_t kaal_ransomware_on_write(kaal_ransomware_guard_t *rg, uint64_t
                                            uint64_t pgid, const char *comm, const char *path,
                                            uint64_t now_ms, kaal_tbw_tracker_t *tbw) {
     if (!rg || !path)
+        return KAAL_RW_OK;
+    if (!kaal_ransomware_is_canary(rg, path) && is_scanner_temp_path(path))
         return KAAL_RW_OK;
     if (kaal_ransomware_is_canary(rg, path)) {
         rw_canary_t *c = find_canary(rg, path);

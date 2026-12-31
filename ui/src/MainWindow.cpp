@@ -19,6 +19,7 @@
 #include <QJsonDocument>
 #include <QMessageBox>
 #include <QSaveFile>
+#include <QShortcut>
 #include <QStandardPaths>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -385,6 +386,10 @@ QWidget *MainWindow::buildAlertsQuarantinePage() {
     m_alertsTable->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_alertsTable->setSelectionMode(QAbstractItemView::SingleSelection);
     m_alertsTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    auto *delAlertShortcut =
+        new QShortcut(QKeySequence::Delete, m_alertsTable, nullptr, nullptr,
+                      Qt::WidgetWithChildrenShortcut);
+    connect(delAlertShortcut, &QShortcut::activated, this, &MainWindow::dismissSelectedAlert);
     lay->addWidget(m_alertsTable, 1);
 
     auto *aBtns = new QHBoxLayout();
@@ -407,6 +412,10 @@ QWidget *MainWindow::buildAlertsQuarantinePage() {
     m_quarantineTable->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_quarantineTable->setSelectionMode(QAbstractItemView::SingleSelection);
     m_quarantineTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    auto *delQShortcut =
+        new QShortcut(QKeySequence::Delete, m_quarantineTable, nullptr, nullptr,
+                      Qt::WidgetWithChildrenShortcut);
+    connect(delQShortcut, &QShortcut::activated, this, &MainWindow::deleteSelectedQuarantine);
     lay->addWidget(m_quarantineTable, 1);
 
     auto *qBtns = new QHBoxLayout();
@@ -754,12 +763,14 @@ void MainWindow::dismissSelectedAlert() {
                                  "Select a row in the Recent Security Findings table first.");
         return;
     }
+    QString code = m_alertsTable->item(row, 1) ? m_alertsTable->item(row, 1)->text() : "";
     QJsonObject r = m_ipc.callSync("alerts.dismiss", QJsonObject{{"index", row}}, 1500);
     if (!r["ok"].toBool()) {
         QMessageBox::warning(this, "Dismiss Failed",
                              "Could not dismiss alert: " + r["error"].toString());
         return;
     }
+    appendLog("Dismissed alert: " + code);
     m_lastAlertsSignature.clear();
     refreshStatus();
 }

@@ -535,6 +535,13 @@ static void test_suite_v2(void) {
               KAAL_RW_ENTROPY_SPIKE);
         CHECK(kaal_ransomware_on_entropy_sample(rg, 4242, 0, "crypt", "/tmp/c", 7.95, 2500) ==
               KAAL_RW_BURST_FREEZE);
+        /* ClamAV's own temp files must never trigger ransomware false positives. */
+        CHECK(kaal_ransomware_on_entropy_sample(rg, 0, 0, "", "/tmp/clamav-1234.tmp", 7.9,
+                                                3000) == KAAL_RW_OK);
+        CHECK(kaal_ransomware_on_entropy_sample(rg, 0, 0, "", "/tmp/clamav-1234.tmp", 7.9,
+                                                3100) == KAAL_RW_OK);
+        CHECK(kaal_ransomware_on_entropy_sample(rg, 0, 0, "", "/tmp/clamav-1234.tmp", 7.9,
+                                                3200) == KAAL_RW_OK);
         kaal_ransomware_remove_canaries(rg);
         kaal_ransomware_destroy(rg);
         rmdir(cdir);
