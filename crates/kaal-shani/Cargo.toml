@@ -1,0 +1,16 @@
+[package]
+name = "kaal-shani"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Unified KAAL-SHANI-Security CLI: hardware shield, skill guard/remediator, and netguard scanner"
+
+[[bin]]
+name = "kaal-shani"
+path = "src/main.rs"
+
+[dependencies]
+shani-core = { path = "../shani-core" }
+shani-hwshield = { path = "../shani-hwshield" }
+shani-netguard = { path = "../shani-netguard" }

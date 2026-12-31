@@ -1,0 +1,20 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/shani-core",
+    "crates/shani-mcp-proxy",
+    "crates/shani-netguard",
+    "crates/shani-hwshield",
+    "crates/kaal-shani",
+]
+
+[workspace.package]
+version = "2.0.0"
+edition = "2021"
+license = "GPL-2.0-or-later"
+repository = "https://github.com/Kaal581993/KAAL_SHANI_Security_Agent"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = "symbols"

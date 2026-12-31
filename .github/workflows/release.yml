@@ -7,92 +7,99 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
-  build-linux:
+  build-rust:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - arch: x86_64
+          - target: x86_64-unknown-linux-gnu
             runner: ubuntu-24.04
-          - arch: aarch64
-            runner: ubuntu-24.04-arm
+            ext: ""
+          - target: aarch64-apple-darwin
+            runner: macos-latest
+            ext: ""
+          - target: x86_64-pc-windows-msvc
+            runner: windows-2022
+            ext: ".exe"
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Install build & packaging deps
+      - name: Install Rust target
+        run: rustup target add ${{ matrix.target }}
+      - name: Test workspace
+        run: cargo test --workspace
+      - name: Build release binaries
+        run: cargo build --release --workspace --target ${{ matrix.target }}
+      - name: Package archive (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          mkdir -p dist
+          OUT="kaal-shani-${{ github.ref_name }}-${{ matrix.target }}.tar.gz"
+          tar -czf "dist/$OUT" -C "target/${{ matrix.target }}/release" \
+            kaal-shani shani-mcp-proxy shani-netguard shani-hwshield
+      - name: Package archive (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $out = "dist/kaal-shani-${{ github.ref_name }}-${{ matrix.target }}.zip"
+          Compress-Archive -Path `
+            "target/${{ matrix.target }}/release/kaal-shani.exe", `
+            "target/${{ matrix.target }}/release/shani-mcp-proxy.exe", `
+            "target/${{ matrix.target }}/release/shani-netguard.exe", `
+            "target/${{ matrix.target }}/release/shani-hwshield.exe" `
+            -DestinationPath $out
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rust-${{ matrix.target }}
+          path: dist/*
+
+  build-native-linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install native deps
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build pkg-config clang clamav libclamav-dev \
             libssl-dev libcurl4-openssl-dev libsystemd-dev libinput-dev libudev-dev \
             libbpf-dev libelf-dev libyara-dev qt6-base-dev rpm dpkg-dev
           sudo mkdir -p /etc/clamav/certs
-      - name: Build & Package DEB/RPM/TGZ (with ClamAV backend)
+      - name: Build & Package native C17 + Qt6 UI
         run: |
-          cmake -B build -G Ninja -DENABLE_CLAMAV=ON -DCMAKE_BUILD_TYPE=Release
-          cmake --build build -j
-          ctest --test-dir build --output-on-failure
-          cd build && cpack -G "DEB;RPM;TGZ"
-      - name: Build Standalone Portable TGZ (ENABLE_CLAMAV=OFF)
-        run: |
-          cmake -B build-standalone -G Ninja -DENABLE_CLAMAV=OFF -DKAAL_ENABLE_UI=OFF -DCMAKE_BUILD_TYPE=Release
-          cmake --build build-standalone -j
-          ctest --test-dir build-standalone --output-on-failure
-          cd build-standalone && cpack -G "TGZ"
-          for f in kaalclamav-*.tar.gz; do mv "$f" "${f%.tar.gz}-standalone.tar.gz"; done
+          cmake -S native -B build-native -G Ninja -DENABLE_CLAMAV=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-native -j
+          ctest --test-dir build-native --output-on-failure
+          cd build-native && cpack -G "DEB;RPM;TGZ"
       - uses: actions/upload-artifact@v4
         with:
-          name: linux-${{ matrix.arch }}
+          name: native-linux-x86_64
           path: |
-            build/*.deb
-            build/*.rpm
-            build/*.tar.gz
-            build-standalone/*-standalone.tar.gz
-
-  build-macos:
-    runs-on: macos-latest
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Install Homebrew deps
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"
-          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
-        run: |
-          brew install cmake pkg-config clamav openssl@3 curl yara
-          mkdir -p "$(brew --prefix)/etc/clamav/certs" || true
-      - name: Build & Archive
-        run: |
-          export PKG_CONFIG_PATH="$(brew --prefix openssl@3)/lib/pkgconfig:$(brew --prefix clamav)/lib/pkgconfig:$(brew --prefix curl)/lib/pkgconfig"
-          cmake -B build -DENABLE_CLAMAV=ON -DKAAL_ENABLE_UI=OFF -DCMAKE_BUILD_TYPE=Release
-          cmake --build build -j
-          ctest --test-dir build --output-on-failure
-          cd build && cpack -G "TGZ"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: macos-arm64
-          path: build/*.tar.gz
+            build-native/*.deb
+            build-native/*.rpm
+            build-native/*.tar.gz
 
   publish-release:
-    needs: [ build-linux, build-macos ]
-    if: ${{ always() && needs.build-linux.result == 'success' }}
+    needs: [ build-rust, build-native-linux ]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: dist
-      - name: Generate SHA-256 Checksums & SBOM
+      - name: Generate SHA-256 Checksums
         run: |
           mkdir -p release-assets
           find dist -type f -exec cp {} release-assets/ \;
           (cd release-assets && sha256sum * > SHA256SUMS.txt)
-          curl -sSfL https://raw.githubusercontent.com/anchore/syft/main/install.sh | sudo sh -s -- -b /usr/local/bin
-          syft dir:. -o spdx-json=release-assets/kaalclamav-${{ github.ref_name }}.spdx.json
-          syft dir:. -o cyclonedx-json=release-assets/kaalclamav-${{ github.ref_name }}.cdx.json
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:

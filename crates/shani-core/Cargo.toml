@@ -1,0 +1,11 @@
+[package]
+name = "shani-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Core skill & prompt malware scanner/remediator, secret/PII redaction, and JSON-RPC IPC client for KAAL-SHANI-Security"
+
+[lib]
+name = "shani_core"
+path = "src/lib.rs"

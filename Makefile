@@ -10,15 +10,16 @@ all: $(BUILD_DIR)/CMakeCache.txt
 	@ln -sf $(BUILD_DIR)/kaalclamav KaalClam
 	@ln -sf $(BUILD_DIR)/kaalclamav kaalclamav
 
-$(BUILD_DIR)/CMakeCache.txt: CMakeLists.txt ui/CMakeLists.txt
-	$(CMAKE) -B $(BUILD_DIR) -DCMAKE_BUILD_TYPE=RelWithDebInfo
+$(BUILD_DIR)/CMakeCache.txt: native/CMakeLists.txt ui/CMakeLists.txt
+	$(CMAKE) -S native -B $(BUILD_DIR) -DCMAKE_BUILD_TYPE=RelWithDebInfo
 
 check: all
+	cargo test --workspace
 	ctest --test-dir $(BUILD_DIR) --output-on-failure
 
 ASAN_RUN_OPTIONS ?= detect_leaks=0:halt_on_error=1
 sanitize:
-	$(CMAKE) -B $(BUILD_DIR)-asan -DKAAL_SANITIZE=ON -DKAAL_ENABLE_UI=OFF -DCMAKE_BUILD_TYPE=Debug
+	$(CMAKE) -S native -B $(BUILD_DIR)-asan -DKAAL_SANITIZE=ON -DKAAL_ENABLE_UI=OFF -DCMAKE_BUILD_TYPE=Debug
 	$(CMAKE) --build $(BUILD_DIR)-asan -j$(JOBS)
 	ASAN_OPTIONS=$(ASAN_RUN_OPTIONS) UBSAN_OPTIONS=halt_on_error=1 ctest --test-dir $(BUILD_DIR)-asan --output-on-failure
 

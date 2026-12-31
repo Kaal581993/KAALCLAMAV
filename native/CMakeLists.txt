@@ -6,6 +6,7 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+set(KAAL_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/..")
 
 option(ENABLE_CLAMAV "Link optional libclamav signature backend (OFF = standalone C17 EDR)" ON)
 option(KAAL_ENABLE_EBPF "Build optional Linux eBPF CO-RE probe" ON)
@@ -152,28 +153,28 @@ if(YARA_FOUND)
 endif()
 
 find_program(CARGO_BIN cargo)
-if(KAAL_ENABLE_RUST AND CARGO_BIN AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/rust/kaal-rust-core/Cargo.toml")
-    set(KAAL_RUST_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/rust/kaal-rust-core/Cargo.toml")
+if(KAAL_ENABLE_RUST AND CARGO_BIN AND EXISTS "${KAAL_REPO_ROOT}/rust/kaal-rust-core/Cargo.toml")
+    set(KAAL_RUST_MANIFEST "${KAAL_REPO_ROOT}/rust/kaal-rust-core/Cargo.toml")
     if(MSVC)
-        set(KAAL_RUST_STATICLIB "${CMAKE_CURRENT_SOURCE_DIR}/rust/kaal-rust-core/target/release/kaal_rust_core.lib")
+        set(KAAL_RUST_STATICLIB "${KAAL_REPO_ROOT}/rust/kaal-rust-core/target/release/kaal_rust_core.lib")
     else()
-        set(KAAL_RUST_STATICLIB "${CMAKE_CURRENT_SOURCE_DIR}/rust/kaal-rust-core/target/release/libkaal_rust_core.a")
+        set(KAAL_RUST_STATICLIB "${KAAL_REPO_ROOT}/rust/kaal-rust-core/target/release/libkaal_rust_core.a")
     endif()
     add_custom_command(
         OUTPUT "${KAAL_RUST_STATICLIB}"
         COMMAND "${CARGO_BIN}" build --release --manifest-path "${KAAL_RUST_MANIFEST}"
         DEPENDS
-            "${CMAKE_CURRENT_SOURCE_DIR}/rust/kaal-rust-core/Cargo.toml"
-            "${CMAKE_CURRENT_SOURCE_DIR}/rust/kaal-rust-core/src/lib.rs"
-            "${CMAKE_CURRENT_SOURCE_DIR}/rust/algorithms-rs/src/port.rs"
-            "${CMAKE_CURRENT_SOURCE_DIR}/rust/algorithms-rs/src/lib.rs"
-            "${CMAKE_CURRENT_SOURCE_DIR}/rust/ransomware-guard-rs/src/port.rs"
-            "${CMAKE_CURRENT_SOURCE_DIR}/rust/ransomware-guard-rs/src/lib.rs"
-            "${CMAKE_CURRENT_SOURCE_DIR}/rust/firewall-builder-rs/src/port.rs"
-            "${CMAKE_CURRENT_SOURCE_DIR}/rust/firewall-builder-rs/src/lib.rs"
-            "${CMAKE_CURRENT_SOURCE_DIR}/rust/behavior-engine-rs/src/port.rs"
-            "${CMAKE_CURRENT_SOURCE_DIR}/rust/behavior-engine-rs/src/lib.rs"
-        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+            "${KAAL_REPO_ROOT}/rust/kaal-rust-core/Cargo.toml"
+            "${KAAL_REPO_ROOT}/rust/kaal-rust-core/src/lib.rs"
+            "${KAAL_REPO_ROOT}/rust/algorithms-rs/src/port.rs"
+            "${KAAL_REPO_ROOT}/rust/algorithms-rs/src/lib.rs"
+            "${KAAL_REPO_ROOT}/rust/ransomware-guard-rs/src/port.rs"
+            "${KAAL_REPO_ROOT}/rust/ransomware-guard-rs/src/lib.rs"
+            "${KAAL_REPO_ROOT}/rust/firewall-builder-rs/src/port.rs"
+            "${KAAL_REPO_ROOT}/rust/firewall-builder-rs/src/lib.rs"
+            "${KAAL_REPO_ROOT}/rust/behavior-engine-rs/src/port.rs"
+            "${KAAL_REPO_ROOT}/rust/behavior-engine-rs/src/lib.rs"
+        WORKING_DIRECTORY "${KAAL_REPO_ROOT}"
         COMMENT "Building verified Rust C-ABI static library libkaal_rust_core"
     )
     add_custom_target(kaal_rust_bridge ALL DEPENDS "${KAAL_RUST_STATICLIB}")
@@ -202,7 +203,7 @@ target_link_libraries(kaal-updater PRIVATE kaal_core)
 
 # Optional Arch Linux package-check helper
 if(LIBALPM_FOUND AND LIBARCHIVE_FOUND)
-    add_executable(kaalclam-package-check tools/package-check.c)
+    add_executable(kaalclam-package-check "${KAAL_REPO_ROOT}/tools/package-check.c")
     target_link_libraries(kaalclam-package-check PRIVATE kaal_core PkgConfig::LIBALPM PkgConfig::LIBARCHIVE)
 endif()
 
@@ -235,7 +236,7 @@ endif()
 
 # Unit tests
 enable_testing()
-add_executable(test_kaalclam tests/test_kaalclam.c)
+add_executable(test_kaalclam "${KAAL_REPO_ROOT}/tests/test_kaalclam.c")
 target_link_libraries(test_kaalclam PRIVATE kaal_core)
 add_test(NAME kaal_unit_tests COMMAND test_kaalclam)
 add_test(NAME kaal_cli_help COMMAND kaalclamav --help)
@@ -245,9 +246,9 @@ add_test(NAME kaal_cli_selftest COMMAND kaalclamav --self-test)
 if(KAAL_ENABLE_UI)
     find_package(Qt6 COMPONENTS Widgets Network QUIET)
     if(Qt6_FOUND)
-        add_subdirectory(ui)
+        add_subdirectory("${KAAL_REPO_ROOT}/ui" "${CMAKE_CURRENT_BINARY_DIR}/ui")
     else()
-        message(STATUS "Qt6 Widgets/Network not found; skipping kaalclamav-ui")
+        message(STATUS "Qt6 Widgets/Network not found; skipping kaal-shani-ui")
     endif()
 endif()
 
@@ -256,9 +257,9 @@ include(GNUInstallDirs)
 install(TARGETS kaalclamav kaal-updater RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(DIRECTORY rules/ DESTINATION ${CMAKE_INSTALL_DATADIR}/kaalclamav/rules)
 if(UNIX AND NOT APPLE)
-    install(FILES packaging/appimage/kaalclamav.desktop
+    install(FILES "${KAAL_REPO_ROOT}/packaging/appimage/kaalclamav.desktop"
             DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
-    install(FILES docs/kaalclamav-logo.png
+    install(FILES "${KAAL_REPO_ROOT}/docs/kaalclamav-logo.png"
             DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/256x256/apps
             RENAME kaalclamav.png)
 endif()

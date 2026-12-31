@@ -1,0 +1,20 @@
+# Rustyard submission manifest for KAAL-SHANI-Security
+# Repository: https://github.com/Kaal581993/KAAL_SHANI_Security_Agent
+
+name = "KAAL-SHANI-Security"
+slug = "kaal-shani-security"
+repository = "https://github.com/Kaal581993/KAAL_SHANI_Security_Agent"
+homepage = "https://kaal581993.github.io/KAAL_SHANI_Security_Agent/"
+license = "GPL-2.0-or-later"
+version = "2.0.0"
+categories = ["security", "cli", "ai-agent-security", "privacy"]
+description = "Hybrid Rust + C17 + Qt6 AI Agent Security, MCP Runtime Firewall, Skill Malware Remediator, Hardware Privacy Shield, and SSD TBW-aware EDR with optional ClamAV backend."
+primary_crates = [
+    "crates/shani-core",
+    "crates/shani-mcp-proxy",
+    "crates/shani-netguard",
+    "crates/shani-hwshield",
+    "crates/kaal-shani",
+]
+platforms = ["linux", "macos", "windows"]
+zero_clamav_fast_path = true

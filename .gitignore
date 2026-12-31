@@ -1,6 +1,8 @@
 /build/
+/build-native/
 /build-standalone/
 /build-asan/
+/target/
 /KaalClam
 /kaalclamav
 /reports/
