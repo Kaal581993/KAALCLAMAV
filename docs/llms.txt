@@ -5,7 +5,7 @@
 ## Project Facts
 - Repository: https://github.com/Kaal581993/KAALCLAMAV
 - Documentation SPA: https://kaal581993.github.io/KAALCLAMAV/
-- Version: 2.0.0
+- Version: 2.1.1
 - License: GNU GPL-2.0-or-later (with OpenSSL linking exception)
 - Language: C17 (+ optional Qt6 C++ desktop UI `kaalclamav-ui`; zero Python)
 - Standalone mode: `-DENABLE_CLAMAV=OFF` runs with zero external signature DB dependency
@@ -17,6 +17,7 @@
 - **C2 Detector** (`src/net/c2_detector.c`): Welford low-jitter beacon detection, raw-IP script heuristic, unsigned DoH check.
 - **Firewall Builder** (`src/net/firewall_builder.c`): Validated `nftables`/`iptables`/`pf`/`netsh` rulesets (`--firewall-print`, `--firewall-apply`, `--firewall-rollback`).
 - **Cross-View Anti-Rootkit**: Linux `/proc` vs `getpgid`, macOS `proc_listallpids` vs `sysctl(KERN_PROC_ALL)`, Windows `Toolhelp32` vs `EnumProcesses`.
+- **MCP & Untrusted Tool Safety-Net** (`native/src/mcp_guard.c`, `native/include/mcp_guard.h`): Pre-execution `kaal mcp-audit` (credential/keychain harvesting, `postinstall`/Python hooks, base64/eval droppers, embedded ELF/Mach-O/PE binaries, `<IMPORTANT>`/zero-width poisoning, webhook exfil domains), runtime `SIGSTOP`/`NtSuspendProcess` containment, and `kaal mcp-remove <server> --quarantine` (non-executable vault + `.bak` JSON config pruning).
 - **SSD TBW Wear Meter** (`src/tbw.c`): Zero-wear reads vs metered report/updater/quarantine writes on NVMe/SATA SSDs (including Btrfs subvolumes).
 
 ## Measured Benchmarks (Linux x86_64, NVMe SSD nvme0n1)

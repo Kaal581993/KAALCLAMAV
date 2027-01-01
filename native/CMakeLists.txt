@@ -64,6 +64,7 @@ set(KAAL_CORE_SOURCES
     src/antivirus.c
     src/integrity.c
     src/json_lite.c
+    src/mcp_guard.c
     src/quarantine.c
     src/tbw.c
     src/util.c
@@ -241,6 +242,9 @@ enable_testing()
 add_executable(test_kaalclam "${KAAL_REPO_ROOT}/tests/test_kaalclam.c")
 target_link_libraries(test_kaalclam PRIVATE kaal_core)
 add_test(NAME kaal_unit_tests COMMAND test_kaalclam)
+add_executable(test_mcp_guard "${KAAL_REPO_ROOT}/tests/test_mcp_guard.c")
+target_link_libraries(test_mcp_guard PRIVATE kaal_core)
+add_test(NAME kaal_mcp_guard_tests COMMAND test_mcp_guard)
 add_test(NAME kaal_cli_help COMMAND kaalclamav --help)
 add_test(NAME kaal_cli_selftest COMMAND kaalclamav --self-test)
 
@@ -264,6 +268,9 @@ if(UNIX AND NOT APPLE)
     install(FILES "${KAAL_REPO_ROOT}/docs/kaalclamav-logo.png"
             DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/256x256/apps
             RENAME kaal-security-agent.png)
+endif()
+if(UNIX)
+    install(CODE "execute_process(COMMAND ${CMAKE_COMMAND} -E create_symlink kaal-security-agent \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/kaal\")")
 endif()
 
 # CPack configuration

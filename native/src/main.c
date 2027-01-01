@@ -7,6 +7,7 @@
 #include "kaal_rules.h"
 #include "kaal_updater.h"
 #include "kaalclam.h"
+#include "mcp_guard.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <getopt.h>
@@ -17,6 +18,9 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef _WIN32
+#define lstat stat
+#endif
 
 #define MAX_RING_ALERTS 128
 
@@ -97,7 +101,10 @@ static void usage(FILE *out) {
         "  --export-logs FILE      Write a new private diagnostic JSON log bundle and exit\n"
         "  --canary-dir DIR        Deploy ransomware canary decoys in DIR during --watch\n"
         "  --firewall-print        Print safe default-deny firewall ruleset and exit\n"
-        "  --firewall-backend NAME nftables | iptables | pf | netsh (default: host OS)\n"
+        "  --firewall-backend NAME nftables | iptables | pf | netsh (default: host OS)\n\n"
+        "MCP & Untrusted Tool Safety-Net:\n"
+        "  mcp-audit [PATH|CONFIG] [--fix] [--json] [--state-dir DIR]\n"
+        "  mcp-remove <SERVER> [--config PATH] [--quarantine] [--pgid PID] [--state-dir DIR]\n"
         "  --firewall-block-ip IP  Add IP/CIDR egress/ingress block rule (repeatable)\n"
         "  --firewall-isolate-uid UID  Drop outbound traffic from UID (repeatable)\n"
         "  --firewall-apply        Apply atomic nftables ruleset (requires root/CAP_NET_ADMIN)\n"
@@ -866,12 +873,14 @@ static void on_platform_event(const kaal_event_t *evt, void *user_data) {
     if (st->behavior)
         kaal_behavior_ingest_event(st->behavior, evt);
     if (st->ransomware && evt && evt->type == KAAL_EVT_FILE_ACCESS && evt->target[0]) {
-        (void)kaal_ransomware_on_write(st->ransomware, evt->pid, evt->ppid ? evt->ppid : evt->pid,
-                                       evt->comm, evt->target,
-                                       evt->timestamp_ns ? evt->timestamp_ns / 1000000ULL
-                                                         : kc_mono_ms(),
-                                       &st->ctx->tbw);
+        kaal_rw_verdict_t act = kaal_ransomware_on_write(
+            st->ransomware, evt->pid, evt->ppid ? evt->ppid : evt->pid, evt->comm, evt->target,
+            evt->timestamp_ns ? evt->timestamp_ns / 1000000ULL : kc_mono_ms(), &st->ctx->tbw);
+        if (act == KAAL_RW_CANARY_HIT)
+            (void)kaal_mcp_event_check_and_contain(st->ctx, evt, true);
     }
+    if (evt && (evt->type == KAAL_EVT_FILE_ACCESS || evt->type == KAAL_EVT_FILE_EXEC))
+        (void)kaal_mcp_event_check_and_contain(st->ctx, evt, false);
 }
 
 static char *ipc_rpc_handler(const char *request_json, void *user_data) {
@@ -1144,8 +1153,146 @@ static int handle_quarantine_cli(struct kc_config *cfg) {
     return 0;
 }
 
+static int handle_mcp_subcommand(int argc, char **argv) {
+    const char *sub = argv[1];
+    char home[PATH_MAX] = {0};
+    char state[PATH_MAX] = {0};
+    struct passwd *pw = getpwuid(getuid());
+    if (pw && pw->pw_dir)
+        snprintf(home, sizeof(home), "%s", pw->pw_dir);
+    else if (getenv("HOME"))
+        snprintf(home, sizeof(home), "%s", getenv("HOME"));
+    if (geteuid() == 0)
+        snprintf(state, sizeof(state), "/var/lib/kaalclam");
+    else if (home[0])
+        (void)kc_path(state, home, ".local/share/kaalclam");
+
+    kaal_tbw_tracker_t tbw;
+    kaal_tbw_init(&tbw, state[0] ? state : ".", state[0] ? state : ".", 600, 0);
+
+    if (!strcmp(sub, "mcp-audit")) {
+        const char *target = NULL;
+        bool as_json = false;
+        bool do_fix = false;
+        for (int i = 2; i < argc; ++i) {
+            if (!strcmp(argv[i], "--json"))
+                as_json = true;
+            else if (!strcmp(argv[i], "--fix"))
+                do_fix = true;
+            else if (!strcmp(argv[i], "--state-dir") && i + 1 < argc)
+                snprintf(state, sizeof(state), "%s", argv[++i]);
+            else if (argv[i][0] != '-' && !target)
+                target = argv[i];
+            else if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) {
+                puts("Usage: kaal-security-agent mcp-audit [path|config] [--fix] [--json] "
+                     "[--state-dir DIR]");
+                return 0;
+            } else {
+                fprintf(stderr, "mcp-audit: unknown argument '%s'\n", argv[i]);
+                return 2;
+            }
+        }
+        mcp_audit_report_t rep;
+        kaal_mcp_report_init(&rep);
+        if (target) {
+            struct stat st;
+            bool is_json_file = false;
+            size_t tlen = strlen(target);
+            if (lstat(target, &st) == 0 && S_ISREG(st.st_mode) && tlen > 5 &&
+                !strcmp(target + tlen - 5, ".json")) {
+                size_t flen = 0;
+                char *ftxt = kc_read_text(target, 2U * 1024U * 1024U, &flen);
+                if (ftxt && (strstr(ftxt, "\"mcpServers\"") || strstr(ftxt, "\"servers\"")))
+                    is_json_file = true;
+                free(ftxt);
+            }
+            if (is_json_file)
+                (void)kaal_mcp_audit_config(target, home, &tbw, &rep);
+            else
+                (void)kaal_mcp_audit_path(target, &tbw, &rep);
+        } else {
+            (void)kaal_mcp_audit_all(home, &tbw, &rep);
+        }
+        kaal_mcp_report_print(&rep, as_json);
+
+        if (do_fix && rep.max_risk >= MCP_RISK_HIGH && rep.server_count > 0) {
+            for (size_t i = 0; i < rep.server_count; ++i) {
+                const mcp_server_entry_t *srv = &rep.servers[i];
+                bool flagged = false;
+                for (size_t j = 0; j < rep.finding_count; ++j) {
+                    if (rep.findings[j].risk >= MCP_RISK_HIGH &&
+                        (!strcmp(rep.findings[j].file_path, srv->config_path) ||
+                         (srv->resolved_target[0] &&
+                          strstr(rep.findings[j].file_path, srv->resolved_target)))) {
+                        flagged = true;
+                        break;
+                    }
+                }
+                if (!flagged)
+                    continue;
+                printf("Remove & quarantine flagged MCP server '%s' from %s? [y/N]: ",
+                       srv->server_name, srv->config_path);
+                fflush(stdout);
+                char ans[16] = {0};
+                if (fgets(ans, sizeof(ans), stdin) && (ans[0] == 'y' || ans[0] == 'Y')) {
+                    char rerr[256] = {0};
+                    if (!kaal_mcp_remove_server(state, srv->config_path, home, srv->server_name,
+                                                true, 0, &tbw, rerr, sizeof(rerr))) {
+                        fprintf(stderr, "mcp-audit --fix: failed removing '%s': %s\n",
+                                srv->server_name, rerr);
+                    }
+                }
+            }
+        }
+        int exit_code = rep.max_risk >= MCP_RISK_HIGH ? 1 : 0;
+        kaal_mcp_report_free(&rep);
+        return exit_code;
+    }
+
+    if (!strcmp(sub, "mcp-remove")) {
+        const char *server_name = NULL;
+        const char *cfg_path = NULL;
+        bool quarantine = false;
+        uint64_t pgid = 0;
+        for (int i = 2; i < argc; ++i) {
+            if (!strcmp(argv[i], "--quarantine"))
+                quarantine = true;
+            else if (!strcmp(argv[i], "--config") && i + 1 < argc)
+                cfg_path = argv[++i];
+            else if (!strcmp(argv[i], "--state-dir") && i + 1 < argc)
+                snprintf(state, sizeof(state), "%s", argv[++i]);
+            else if (!strcmp(argv[i], "--pgid") && i + 1 < argc)
+                (void)kc_number(argv[++i], 2, UINT64_MAX, &pgid);
+            else if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) {
+                puts("Usage: kaal-security-agent mcp-remove <server-name> [--config PATH] "
+                     "[--quarantine] [--pgid PID] [--state-dir DIR]");
+                return 0;
+            } else if (argv[i][0] != '-' && !server_name) {
+                server_name = argv[i];
+            } else {
+                fprintf(stderr, "mcp-remove: unknown argument '%s'\n", argv[i]);
+                return 2;
+            }
+        }
+        if (!server_name) {
+            fprintf(stderr, "mcp-remove: missing <server-name>\n");
+            return 2;
+        }
+        char rerr[256] = {0};
+        if (!kaal_mcp_remove_server(state, cfg_path, home, server_name, quarantine, pgid, &tbw,
+                                    rerr, sizeof(rerr))) {
+            fprintf(stderr, "mcp-remove: %s\n", rerr);
+            return 2;
+        }
+        return 0;
+    }
+    return -1;
+}
+
 int main(int argc, char **argv) {
     umask(0077);
+    if (argc >= 2 && (!strcmp(argv[1], "mcp-audit") || !strcmp(argv[1], "mcp-remove")))
+        return handle_mcp_subcommand(argc, argv);
     struct kc_context *c = calloc(1, sizeof(*c));
     if (!c)
         return 2;

@@ -63,7 +63,15 @@ jobs:
           path: dist/*
 
   build-native-linux:
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
       - name: Install native deps
@@ -73,7 +81,21 @@ jobs:
             libssl-dev libcurl4-openssl-dev libsystemd-dev libinput-dev libudev-dev \
             libbpf-dev libelf-dev libyara-dev qt6-base-dev rpm dpkg-dev
           sudo mkdir -p /etc/clamav/certs
-      - name: Build & Package native C17 + Qt6 UI
+      - name: Build & Package standalone C17 (-DENABLE_CLAMAV=OFF)
+        run: |
+          cmake -S native -B build-standalone -G Ninja -DENABLE_CLAMAV=OFF -DKAAL_ENABLE_UI=OFF -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-standalone -j
+          ctest --test-dir build-standalone --output-on-failure
+          cd build-standalone && cpack -G "DEB;RPM;TGZ"
+          for f in *.deb *.rpm *.tar.gz; do
+            [ -e "$f" ] || continue
+            case "$f" in
+              *.tar.gz) mv "$f" "${f%.tar.gz}-standalone-${{ matrix.arch }}.tar.gz" ;;
+              *) mv "$f" "${f%.*}-standalone-${{ matrix.arch }}.${f##*.}" ;;
+            esac
+          done
+      - name: Build & Package full C17 + Qt6 UI (x86_64)
+        if: matrix.arch == 'x86_64'
         run: |
           cmake -S native -B build-native -G Ninja -DENABLE_CLAMAV=ON -DCMAKE_BUILD_TYPE=Release
           cmake --build build-native -j
@@ -81,21 +103,89 @@ jobs:
           cd build-native && cpack -G "DEB;RPM;TGZ"
       - uses: actions/upload-artifact@v4
         with:
-          name: native-linux-x86_64
+          name: native-linux-${{ matrix.arch }}
           path: |
+            build-standalone/*.deb
+            build-standalone/*.rpm
+            build-standalone/*.tar.gz
             build-native/*.deb
             build-native/*.rpm
             build-native/*.tar.gz
 
+  build-native-macos:
+    runs-on: macos-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Homebrew deps
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
+        run: brew install cmake ninja pkg-config openssl@3 curl
+      - name: Build macOS universal standalone C17 binary (arm64 + x86_64)
+        run: |
+          export PKG_CONFIG_PATH="$(brew --prefix openssl@3)/lib/pkgconfig:$(brew --prefix curl)/lib/pkgconfig"
+          cmake -S native -B build-macos -G Ninja \
+            -DENABLE_CLAMAV=OFF -DKAAL_ENABLE_UI=OFF -DKAAL_ENABLE_RUST=OFF \
+            -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-macos -j
+          lipo -info build-macos/kaal-security-agent
+          ctest --test-dir build-macos --output-on-failure
+          mkdir -p dist
+          cp build-macos/kaal-security-agent dist/kaal
+          cp build-macos/kaal-security-agent dist/kaal-security-agent
+          cp -r native/rules dist/rules
+          cp scripts/update_homebrew_formula.sh dist/update_homebrew_formula.sh
+          tar -czf "dist/kaal-${{ github.ref_name }}-macos-universal.tar.gz" -C dist kaal kaal-security-agent rules update_homebrew_formula.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-macos-universal
+          path: dist/*.tar.gz
+
+  build-native-windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            target: x86_64-pc-windows-msvc
+          - arch: arm64
+            target: aarch64-pc-windows-msvc
+    runs-on: windows-2022
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust target for Windows standalone build
+        run: rustup target add ${{ matrix.target }}
+      - name: Build Windows Rust CLI archive
+        shell: pwsh
+        run: |
+          cargo build --release --workspace --target ${{ matrix.target }}
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/kaal-shani.exe" "dist/kaal.exe" -Force
+          Copy-Item "target/${{ matrix.target }}/release/kaal-shani.exe" "dist/kaal-shani.exe" -Force
+          Copy-Item "target/${{ matrix.target }}/release/shani-mcp-proxy.exe" "dist/shani-mcp-proxy.exe" -Force
+          Copy-Item "target/${{ matrix.target }}/release/shani-netguard.exe" "dist/shani-netguard.exe" -Force
+          Copy-Item "target/${{ matrix.target }}/release/shani-hwshield.exe" "dist/shani-hwshield.exe" -Force
+          Copy-Item -Recurse "native/rules" "dist/rules"
+          $out = "dist/kaal-${{ github.ref_name }}-windows-${{ matrix.arch }}.zip"
+          Compress-Archive -Path "dist/*" -DestinationPath $out -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-${{ matrix.arch }}
+          path: dist/*.zip
+
   publish-release:
-    needs: [ build-rust, build-native-linux ]
+    needs: [ build-rust, build-native-linux, build-native-macos, build-native-windows ]
+    if: ${{ always() && needs.build-rust.result == 'success' && needs.build-native-linux.result == 'success' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: dist
-      - name: Generate SHA-256 Checksums
+      - name: Generate unified SHA256SUMS.txt
         run: |
           mkdir -p release-assets
           find dist -type f -exec cp {} release-assets/ \;

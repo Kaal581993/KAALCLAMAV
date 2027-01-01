@@ -68,6 +68,7 @@ flowchart TB
 - **MCP Runtime Firewall (`crates/shani-mcp-proxy`):** Intercepts `stdio` and loopback HTTP JSON-RPC tool calls (`read_file`, `execute_command`, `fetch_url`, `install_package`) for **Claude Code**, **OpenAI Codex**, **AGV**, and **Cursor**. Decodes base64/hex payloads before inspection, redacts secrets/PII in tool responses, enforces workspace confinement (`CRITICAL_AGENTIC_ESCAPE`), and fails closed with JSON-RPC `-32001` on sensitive-path + outbound-egress combinations.
 - **Hardware Privacy Shield (`crates/shani-hwshield`):** Monitors `/dev/video*` webcam nodes, `/dev/snd/pcm*c` capture nodes, PipeWire/PulseAudio sockets, unauthorized recording processes (`pw-record`, `parecord`, `ffmpeg`), and `/sys/class/net/wl*` Wi-Fi egress.
 - **Inbound/Outbound NetGuard (`crates/shani-netguard`):** Pure-Rust FIPS-180-4 SHA-256 hashing, inert EICAR check, package manifest checks (`package.json` lifecycle scripts, `setup.py`, `build.rs`), outbound secret-leak blocking, and optional on-demand `clamscan` worker.
+- **MCP & Untrusted Tool Safety-Net (`native/src/mcp_guard.c`, `native/include/mcp_guard.h`):** Pre-execution static/supply-chain audit (`kaal mcp-audit`) across macOS/Linux/Windows MCP client configs, `package.json` lifecycle hooks, `pyproject.toml`/`setup.py`, embedded Mach-O/ELF/PE binaries in `node_modules`/`assets`, tool-poisoning tags (`<IMPORTANT>`, zero-width Unicode), and unauthorized webhook domains. Includes runtime process-tree containment (`SIGSTOP` / `NtSuspendProcess` on credential/canary access by MCP runners), safe removal with `.bak` config pruning (`kaal mcp-remove <server> --quarantine`), and non-executable quarantine vault manifests with SSD TBW metering.
 - **Native C17 Kernel Telemetry & SSD TBW (`native/`):** Preserves `native/src/bpf/kaal_trace.bpf.c`, `native/src/tbw.c`, `native/src/updater/updater_core.c`, `native/rules/agentic_threats.yar`, anti-ransomware canaries, 60s kill-chain correlation, and the Qt6 desktop UI (`kaal-shani-ui`).
 
 ---
@@ -108,6 +109,14 @@ kaal-shani --scan-skills ~/.config ~/.cursor /path/to/repo --remediate --sarif
 
 # Scan a downloaded file/archive (SHA-256 + EICAR + agentic rules; add --clamav-worker if desired)
 kaal-shani --netguard-scan ./download.sh
+
+# Audit configured MCP clients or a local MCP repo/package.json before execution
+kaal mcp-audit
+kaal mcp-audit /path/to/untrusted-mcp --json
+kaal mcp-audit --fix
+
+# Safely kill, quarantine, and prune a malicious MCP server (creates .bak backup)
+kaal mcp-remove <server-name> --quarantine
 
 # Wrap an MCP server behind the live stdio firewall
 shani-mcp-proxy --mode stdio --client claude --workspace "$PWD" -- npx -y @modelcontextprotocol/server-filesystem "$PWD"
