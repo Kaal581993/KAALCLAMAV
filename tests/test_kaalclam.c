@@ -116,7 +116,7 @@ static void test_map(void) {
     kc_map_destroy(&m);
 }
 static void test_button(void) {
-#ifdef __linux__
+#if defined(__linux__) && defined(KAAL_HAVE_LIBINPUT)
     struct kc_button_state s = {0};
     CHECK(kc_button_step(&s, EV_KEY, KEY_A, 1, 10) == KC_BUTTON_NONE);
     CHECK(kc_button_step(&s, EV_KEY, BTN_LEFT, 0, 10) == KC_BUTTON_RELEASE);

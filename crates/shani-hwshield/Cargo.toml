@@ -2,6 +2,7 @@
 name = "shani-hwshield"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Webcam (/dev/video*), Microphone (PipeWire/PulseAudio /dev/snd/pcm*c), and Wi-Fi egress monitor"

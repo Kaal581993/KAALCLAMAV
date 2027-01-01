@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(KAALCLAMAV VERSION 2.1.0 LANGUAGES C CXX)
+project(KAALCLAMAV VERSION 2.1.1 LANGUAGES C CXX)
 
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -126,6 +126,7 @@ endif()
 
 if(UNIX AND NOT APPLE)
     if(SYSTEMD_FOUND)
+        target_compile_definitions(kaal_core PUBLIC KAAL_HAVE_SYSTEMD=1)
         target_link_libraries(kaal_core PUBLIC PkgConfig::SYSTEMD)
     endif()
     if(LIBINPUT_FOUND)

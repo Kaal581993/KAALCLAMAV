@@ -135,7 +135,7 @@ fn main() -> ExitCode {
             remediate,
             if remediate { Some(&vault_dir) } else { None },
         );
-        if rep.has_alerts() && !remediate {
+        if rep.has_unremediated_alerts() {
             exit_alert = true;
         }
         if sarif {

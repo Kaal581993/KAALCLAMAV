@@ -8,6 +8,7 @@ use shani_core::{is_within_workspace, json_escape, json_find_str, Finding, Sever
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
 use std::thread;
 
 const INTERCEPTED_TOOLS: &[&str] = &[
@@ -215,17 +216,21 @@ pub fn inspect_request(policy: &ProxyPolicy, message: &str) -> ProxyDecision {
         }
     }
 
-    // Check explicit path/uri parameters for workspace escape.
+    // Check explicit path/uri parameters for workspace escape (absolute, relative, traversal, ~, file://, UNC).
     for key in ["path", "file_path", "target", "uri", "cwd"] {
         if let Some(val) = json_find_str(message, key) {
-            let clean = val.strip_prefix("file://").unwrap_or(&val);
-            let is_abs = clean.starts_with('/') || (clean.len() > 2 && clean.as_bytes()[1] == b':');
-            if is_abs && !policy.workspace_root.is_empty() && !is_within_workspace(&policy.workspace_root, clean) {
+            if key == "uri" {
+                let lower = val.to_ascii_lowercase();
+                if lower.starts_with("http://") || lower.starts_with("https://") {
+                    continue;
+                }
+            }
+            if !policy.workspace_root.is_empty() && !is_within_workspace(&policy.workspace_root, &val) {
                 findings.push(Finding::new(
                     Severity::Alert,
                     "CRITICAL_AGENTIC_ESCAPE",
                     &subject,
-                    format!("Tool parameter '{key}' escaped workspace '{}': {clean}", policy.workspace_root),
+                    format!("Tool parameter '{key}' escaped workspace '{}': {val}", policy.workspace_root),
                 ));
             }
         }
@@ -296,22 +301,24 @@ pub fn run_stdio_proxy(policy: &ProxyPolicy, upstream_cmd: &[String]) -> Result<
     let mut child_in = child.stdin.take().ok_or("Missing child stdin")?;
     let child_out = child.stdout.take().ok_or("Missing child stdout")?;
 
+    let stdout = Arc::new(Mutex::new(std::io::stdout()));
+    let out_shared = Arc::clone(&stdout);
     let resp_policy = policy.clone();
     let out_thread = thread::spawn(move || {
         let reader = BufReader::new(child_out);
-        let mut stdout = std::io::stdout().lock();
         for line in reader.lines().map_while(Result::ok) {
             let (safe, count) = inspect_response(&resp_policy, &line);
             if count > 0 {
                 eprintln!("[shani-mcp-proxy] redacted {count} secret/PII item(s) in response");
             }
-            let _ = writeln!(stdout, "{safe}");
-            let _ = stdout.flush();
+            if let Ok(mut out) = out_shared.lock() {
+                let _ = writeln!(out, "{safe}");
+                let _ = out.flush();
+            }
         }
     });
 
     let stdin = std::io::stdin().lock();
-    let mut stdout = std::io::stdout().lock();
     for line in stdin.lines().map_while(Result::ok) {
         if line.trim().is_empty() {
             continue;
@@ -327,8 +334,10 @@ pub fn run_stdio_proxy(policy: &ProxyPolicy, upstream_cmd: &[String]) -> Result<
             ProxyDecision::Block { reason, .. } => {
                 eprintln!("[shani-mcp-proxy] BLOCKED: {reason}");
                 let err_frame = format_block_error(&line, &reason);
-                let _ = writeln!(stdout, "{err_frame}");
-                let _ = stdout.flush();
+                if let Ok(mut out) = stdout.lock() {
+                    let _ = writeln!(out, "{err_frame}");
+                    let _ = out.flush();
+                }
             }
         }
     }
@@ -438,6 +447,35 @@ mod tests {
             }
             ProxyDecision::Allow { .. } => panic!("expected fail-closed block"),
         }
+    }
+
+    #[test]
+    fn blocks_relative_traversal_home_file_uri_and_unc_escapes() {
+        let pol = ProxyPolicy::new(McpClient::ClaudeCode, "/home/dev/project");
+        let cases = [
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read_file","arguments":{"path":"../../etc/passwd"}}}"#,
+            r#"{"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"../../etc/shadow"}}"#,
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"read_file","arguments":{"path":"~/.ssh/id_rsa"}}}"#,
+            r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"read_file","arguments":{"path":"file://../../etc/passwd"}}}"#,
+            r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"read_file","arguments":{"path":"\\\\server\\share\\secret"}}}"#,
+            r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"read_file","arguments":{"path":"//server/share/secret"}}}"#,
+        ];
+        for req in cases {
+            match inspect_request(&pol, req) {
+                ProxyDecision::Block { findings, .. } => {
+                    assert!(
+                        findings.iter().any(|f| f.code == "CRITICAL_AGENTIC_ESCAPE"),
+                        "missing CRITICAL_AGENTIC_ESCAPE for {req}: {findings:?}"
+                    );
+                }
+                ProxyDecision::Allow { .. } => panic!("expected block for {req}"),
+            }
+        }
+        // Benign relative path inside workspace and HTTPS URI remain allowed.
+        let ok_rel = r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"read_file","arguments":{"path":"src/lib.rs"}}}"#;
+        assert!(matches!(inspect_request(&pol, ok_rel), ProxyDecision::Allow { .. }));
+        let ok_https = r#"{"jsonrpc":"2.0","id":8,"method":"resources/read","params":{"uri":"https://example.com/doc"}}"#;
+        assert!(matches!(inspect_request(&pol, ok_https), ProxyDecision::Allow { .. }));
     }
 
     #[test]

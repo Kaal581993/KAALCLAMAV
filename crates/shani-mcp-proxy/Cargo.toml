@@ -2,6 +2,7 @@
 name = "shani-mcp-proxy"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Local stdio/HTTP MCP proxy intercepting tool calls for Claude Code, OpenAI Codex, AGV, and Cursor"

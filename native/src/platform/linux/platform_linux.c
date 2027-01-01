@@ -107,7 +107,13 @@ void kaal_plat_audit_persistence(struct kc_context *ctx) {
 }
 
 void kaal_plat_audit_logs(struct kc_context *ctx) {
+#ifdef KAAL_HAVE_SYSTEMD
     kc_journal_scan(ctx);
+#else
+    if (ctx)
+        kc_emit_once(ctx, KC_GAP, "journal.unavailable", "systemd",
+                     "Built without libsystemd; journald log scanning is unavailable.");
+#endif
 }
 
 void kaal_plat_check_hidden_pids(struct kc_context *ctx) {

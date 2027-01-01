@@ -2,6 +2,7 @@
 name = "kaal-shani"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Unified KAAL-SHANI-Security CLI: hardware shield, skill guard/remediator, and netguard scanner"

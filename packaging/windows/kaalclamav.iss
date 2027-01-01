@@ -1,7 +1,7 @@
 #define MyAppName "KAALCLAMAV"
-#define MyAppVersion "2.0.0"
+#define MyAppVersion "2.1.1"
 #define MyAppPublisher "KAALCLAMAV Project"
-#define MyAppURL "https://github.com/Kaal581993/KAALCLAMAV"
+#define MyAppURL "https://github.com/Kaal581993/KAAL_SHANI_Security_Agent"
 
 [Setup]
 AppId={{8D6E4A21-3C1F-4B9E-A914-7F3E210KAAL0}
@@ -11,7 +11,7 @@ AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
 DefaultDirName={autopf}\KAALCLAMAV
 DefaultGroupName={#MyAppName}
-OutputBaseFilename=KAALCLAMAV-2.0.0-win64-setup
+OutputBaseFilename=KAALCLAMAV-2.1.1-win64-setup
 Compression=lzma2
 SolidCompression=yes
 ArchitecturesAllowed=x64compatible

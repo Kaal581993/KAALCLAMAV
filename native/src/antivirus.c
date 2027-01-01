@@ -19,6 +19,95 @@
 #include <time.h>
 #include <unistd.h>
 
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
+static bool is_readable_dir(const char *path) {
+    if (!path || !*path)
+        return false;
+    struct stat st;
+    return stat(path, &st) == 0 && S_ISDIR(st.st_mode) && access(path, R_OK) == 0;
+}
+
+static bool resolve_exe_dir(char out[PATH_MAX]) {
+    char exe[PATH_MAX];
+#if defined(__linux__)
+    ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+    if (n <= 0)
+        return false;
+    exe[n] = '\0';
+#elif defined(__APPLE__)
+    uint32_t sz = (uint32_t)sizeof(exe);
+    if (_NSGetExecutablePath(exe, &sz) != 0)
+        return false;
+#elif defined(_WIN32)
+    DWORD n = GetModuleFileNameA(NULL, exe, (DWORD)sizeof(exe));
+    if (n == 0 || n >= sizeof(exe))
+        return false;
+#else
+    return false;
+#endif
+    char *slash = strrchr(exe, '/');
+#ifdef _WIN32
+    char *bslash = strrchr(exe, '\\');
+    if (!slash || (bslash && bslash > slash))
+        slash = bslash;
+#endif
+    if (!slash)
+        return false;
+    if (slash == exe) {
+        out[0] = '/';
+        out[1] = '\0';
+    } else {
+        *slash = '\0';
+        if (strlen(exe) >= PATH_MAX)
+            return false;
+        memcpy(out, exe, strlen(exe) + 1);
+    }
+    return true;
+}
+
+static bool resolve_bundled_rules_dir(char out[PATH_MAX]) {
+    char exe_dir[PATH_MAX];
+    char cand[PATH_MAX];
+    if (resolve_exe_dir(exe_dir)) {
+        static const char *const rel_paths[] = {
+            "rules",
+            "native/rules",
+            "../native/rules",
+            "../rules",
+            "../share/kaalclamav/rules",
+            "../../native/rules",
+        };
+        for (size_t i = 0; i < sizeof(rel_paths) / sizeof(rel_paths[0]); ++i) {
+            if (kc_path(cand, exe_dir, rel_paths[i]) && is_readable_dir(cand)) {
+                memcpy(out, cand, strlen(cand) + 1);
+                return true;
+            }
+        }
+    }
+    static const char *const fallback_paths[] = {
+        "rules",
+        "native/rules",
+        "../native/rules",
+#if !defined(_WIN32)
+        "/usr/local/share/kaalclamav/rules",
+        "/usr/share/kaalclamav/rules",
+#endif
+    };
+    for (size_t i = 0; i < sizeof(fallback_paths) / sizeof(fallback_paths[0]); ++i) {
+        if (is_readable_dir(fallback_paths[i]) && strlen(fallback_paths[i]) < PATH_MAX) {
+            memcpy(out, fallback_paths[i], strlen(fallback_paths[i]) + 1);
+            return true;
+        }
+    }
+    return false;
+}
+
 enum kc_scan_class kc_scan_classify(int result, bool matched, const char *signature) {
     bool limit = signature && !strncmp(signature, "Heuristics.Limits.Exceeded.",
                                        strlen("Heuristics.Limits.Exceeded."));
@@ -825,15 +914,22 @@ int kc_av_worker(struct kc_context *c, int statsfd) {
             "Built with ENABLE_CLAMAV=OFF; running native C17 YARA + IOC + behavioral engines.");
 #endif
     walk.engine = engine;
+    char bundled_rules_dir[PATH_MAX] = {0};
+    bool have_bundled_rules = resolve_bundled_rules_dir(bundled_rules_dir);
     yara = kaal_yara_create();
     if (yara) {
         unsigned yrules = 0;
         char yerr[256] = {0};
         char feed_dir[PATH_MAX];
-        if (kc_path(feed_dir, c->cfg.state, "feeds/current") && access(feed_dir, R_OK) == 0)
+        if (kc_path(feed_dir, c->cfg.state, "feeds/current") && is_readable_dir(feed_dir))
             (void)kaal_yara_load_dir(yara, feed_dir, &yrules, yerr, sizeof(yerr));
-        if (access("rules", R_OK) == 0)
-            (void)kaal_yara_load_dir(yara, "rules", &yrules, yerr, sizeof(yerr));
+        if (have_bundled_rules)
+            (void)kaal_yara_load_dir(yara, bundled_rules_dir, &yrules, yerr, sizeof(yerr));
+        if (yrules == 0) {
+            kc_emit_once(c, KC_GAP, "yara.rules_missing",
+                         have_bundled_rules ? bundled_rules_dir : "rules",
+                         "No YARA rules loaded%s%s", yerr[0] ? ": " : "", yerr);
+        }
         walk.yara = yara;
     }
     char ioc_path[PATH_MAX];
@@ -841,8 +937,10 @@ int kc_av_worker(struct kc_context *c, int statsfd) {
     if (kc_path(ioc_path, c->cfg.state, "feeds/current/default_iocs.ndjson") &&
         access(ioc_path, R_OK) == 0)
         (void)kaal_ioc_load_ndjson(&iocs, ioc_path, ierr, sizeof(ierr));
-    else if (access("rules/default_iocs.ndjson", R_OK) == 0)
-        (void)kaal_ioc_load_ndjson(&iocs, "rules/default_iocs.ndjson", ierr, sizeof(ierr));
+    else if (have_bundled_rules &&
+             kc_path(ioc_path, bundled_rules_dir, "default_iocs.ndjson") &&
+             access(ioc_path, R_OK) == 0)
+        (void)kaal_ioc_load_ndjson(&iocs, ioc_path, ierr, sizeof(ierr));
     walk.iocs = &iocs;
 
     if (!kc_map_init(&walk.seen, 512)) {

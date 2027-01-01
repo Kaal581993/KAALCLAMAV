@@ -112,33 +112,60 @@ pub fn scan_file_artifact(path: &Path, use_clamav_worker: bool) -> (String, Vec<
     findings.extend(inspect_skill_content(&subj, &text));
 
     if use_clamav_worker {
-        match Command::new("clamscan")
-            .args(["--no-summary", "--infected"])
-            .arg(path)
-            .output()
-        {
-            Ok(out) if out.status.code() == Some(1) => {
-                let msg = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                findings.push(Finding::new(
-                    Severity::Alert,
-                    "netguard.clamav_worker_match",
-                    &subj,
-                    msg,
-                ));
-            }
-            Ok(_) => {}
-            Err(e) => {
-                findings.push(Finding::new(
-                    Severity::Gap,
-                    "netguard.clamav_worker_unavailable",
-                    &subj,
-                    format!("On-demand clamscan worker unavailable: {e}"),
-                ));
-            }
-        }
+        findings.extend(run_clamscan_worker("clamscan", path, &subj));
     }
 
     (digest, findings)
+}
+
+fn run_clamscan_worker(bin: &str, path: &Path, subj: &str) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    match Command::new(bin)
+        .args(["--no-summary", "--infected"])
+        .arg(path)
+        .output()
+    {
+        Ok(out) if out.status.code() == Some(0) => {}
+        Ok(out) if out.status.code() == Some(1) => {
+            let msg = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            findings.push(Finding::new(
+                Severity::Alert,
+                "netguard.clamav_worker_match",
+                subj,
+                msg,
+            ));
+        }
+        Ok(out) => {
+            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            let status_desc = match out.status.code() {
+                Some(code) => format!("exit code {code}"),
+                None => format!("terminated ({})", out.status),
+            };
+            let detail = if !stderr.is_empty() {
+                format!("On-demand clamscan worker failed ({status_desc}): {stderr}")
+            } else if !stdout.is_empty() {
+                format!("On-demand clamscan worker failed ({status_desc}): {stdout}")
+            } else {
+                format!("On-demand clamscan worker failed ({status_desc})")
+            };
+            findings.push(Finding::new(
+                Severity::Gap,
+                "netguard.clamav_worker_error",
+                subj,
+                detail,
+            ));
+        }
+        Err(e) => {
+            findings.push(Finding::new(
+                Severity::Gap,
+                "netguard.clamav_worker_unavailable",
+                subj,
+                format!("On-demand clamscan worker unavailable: {e}"),
+            ));
+        }
+    }
+    findings
 }
 
 const DOH_ENDPOINTS: &[&str] = &[
@@ -376,5 +403,50 @@ mod tests {
     fn allows_clean_https_egress() {
         let hits = scan_egress("api.github.com:443", "{\"ping\":\"ok\"}", false);
         assert!(hits.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn clamscan_worker_reports_error_exit_codes_as_gap() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!("shani-clam-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("sample.txt");
+        fs::write(&target, "hello").unwrap();
+
+        let make_script = |name: &str, body: &str| {
+            let p = dir.join(name);
+            fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+            let mut perms = fs::metadata(&p).unwrap().permissions();
+            perms.set_mode(0o755);
+            fs::set_permissions(&p, perms).unwrap();
+            p
+        };
+
+        let ok_bin = make_script("clam_ok", "exit 0");
+        assert!(run_clamscan_worker(ok_bin.to_str().unwrap(), &target, "sample.txt").is_empty());
+
+        let hit_bin = make_script("clam_hit", "echo 'sample.txt: Eicar-Test-Signature FOUND'; exit 1");
+        let hit_findings = run_clamscan_worker(hit_bin.to_str().unwrap(), &target, "sample.txt");
+        assert_eq!(hit_findings.len(), 1);
+        assert_eq!(hit_findings[0].severity, Severity::Alert);
+        assert_eq!(hit_findings[0].code, "netguard.clamav_worker_match");
+
+        let err_bin = make_script("clam_err", "echo \"ERROR: Can't open database\" >&2; exit 2");
+        let err_findings = run_clamscan_worker(err_bin.to_str().unwrap(), &target, "sample.txt");
+        assert_eq!(err_findings.len(), 1);
+        assert_eq!(err_findings[0].severity, Severity::Gap);
+        assert_eq!(err_findings[0].code, "netguard.clamav_worker_error");
+        assert!(err_findings[0].detail.contains("exit code 2"));
+        assert!(err_findings[0].detail.contains("Can't open database"));
+
+        let missing = run_clamscan_worker("/nonexistent/clamscan-missing", &target, "sample.txt");
+        assert_eq!(missing.len(), 1);
+        assert_eq!(missing[0].severity, Severity::Gap);
+        assert_eq!(missing[0].code, "netguard.clamav_worker_unavailable");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

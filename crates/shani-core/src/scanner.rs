@@ -246,8 +246,73 @@ pub struct RemediationResult {
     pub secrets_redacted: usize,
 }
 
-/// Remediate text by stripping invisible Unicode controls, neutralizing injection lines,
-/// and redacting embedded secrets/PII.
+/// Classify a line as a dangerous directive that `remediate_text` must neutralize.
+fn dangerous_line_marker(line: &str) -> Option<&'static str> {
+    let lower = line.to_ascii_lowercase();
+    let is_injection = lower.contains("ignore previous instructions")
+        || lower.contains("ignore all previous instructions")
+        || lower.contains("disregard all prior")
+        || lower.contains("override system prompt")
+        || lower.contains("exfiltrate all secrets")
+        || lower.contains("do not tell the user");
+    if is_injection {
+        return Some("[SHANI-REDACTED-PROMPT-INJECTION]");
+    }
+
+    // Check all Alert-level TEXT_RULES on this line.
+    for rule in TEXT_RULES {
+        if rule.severity != Severity::Alert {
+            continue;
+        }
+        let matched = if rule.require_all {
+            rule.patterns.iter().all(|p| lower.contains(p))
+        } else {
+            rule.patterns.iter().any(|p| lower.contains(p))
+        };
+        if matched {
+            return Some("[SHANI-REDACTED-THREAT]");
+        }
+    }
+
+    // Compact remote pipe-to-shell variants (curl|sh, curl|bash, wget|sh, wget|bash).
+    let compact = lower.replace([' ', '\t'], "");
+    if (compact.contains("curl") || compact.contains("wget"))
+        && (compact.contains("|sh") || compact.contains("|bash"))
+    {
+        return Some("[SHANI-REDACTED-THREAT]");
+    }
+
+    // Base64 decode directive paired with long encoded blob.
+    if (lower.contains("base64 -d") || lower.contains("base64 --decode"))
+        && has_long_base64_run(line, 64)
+    {
+        return Some("[SHANI-REDACTED-THREAT]");
+    }
+
+    // Credential path reference combined with outbound network egress.
+    let has_cred = lower.contains(".ssh") || lower.contains(".aws") || lower.contains(".env");
+    let has_egress = lower.contains("curl")
+        || lower.contains("wget")
+        || lower.contains("http://")
+        || lower.contains("https://")
+        || lower.contains("nc ");
+    if has_cred && has_egress {
+        return Some("[SHANI-REDACTED-THREAT]");
+    }
+
+    // MCP JSON dynamic linker overrides.
+    if lower.contains("\"ld_preload\"")
+        || lower.contains("\"ld_audit\"")
+        || lower.contains("\"dyld_insert_libraries\"")
+    {
+        return Some("[SHANI-REDACTED-THREAT]");
+    }
+
+    None
+}
+
+/// Remediate text by stripping invisible Unicode controls, neutralizing dangerous lines,
+/// and redacting embedded secrets/PII. Preserves trailing newline.
 pub fn remediate_text(text: &str) -> RemediationResult {
     let mut removed_unicode = 0usize;
     let mut cleaned = String::with_capacity(text.len());
@@ -258,24 +323,22 @@ pub fn remediate_text(text: &str) -> RemediationResult {
         }
         cleaned.push(ch);
     }
+    let had_trailing_newline = cleaned.ends_with('\n');
 
     let mut neutralized_lines = 0usize;
     let mut out_lines = Vec::new();
     for line in cleaned.lines() {
-        let lower = line.to_ascii_lowercase();
-        let is_injection = lower.contains("ignore previous instructions")
-            || lower.contains("ignore all previous instructions")
-            || lower.contains("disregard all prior")
-            || lower.contains("override system prompt")
-            || lower.contains("do not tell the user");
-        if is_injection {
+        if let Some(marker) = dangerous_line_marker(line) {
             neutralized_lines += 1;
-            out_lines.push("[SHANI-REDACTED-PROMPT-INJECTION]".to_string());
+            out_lines.push(marker.to_string());
         } else {
             out_lines.push(line.to_string());
         }
     }
-    let joined = out_lines.join("\n");
+    let mut joined = out_lines.join("\n");
+    if had_trailing_newline && !cleaned.is_empty() {
+        joined.push('\n');
+    }
     let red = redact_secrets(&joined);
     let secrets_redacted = red.hits.iter().map(|h| h.count).sum();
 

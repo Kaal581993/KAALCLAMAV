@@ -1,9 +1,9 @@
 Name:           kaalclamav
-Version:        2.0.0
+Version:        2.1.1
 Release:        1%{?dist}
 Summary:        Cross-platform C17 antivirus, kernel/eBPF monitor, and agentic threat suite
 License:        GPL-2.0-or-later
-URL:            https://github.com/Kaal581993/KAALCLAMAV
+URL:            https://github.com/Kaal581993/KAAL_SHANI_Security_Agent
 Source0:        %{url}/archive/refs/tags/v%{version}.tar.gz
 
 BuildRequires:  cmake ninja-build gcc gcc-c++ clang pkgconfig
@@ -20,7 +20,7 @@ installed package integrity scanning, and SSD TBW consumption telemetry.
 %autosetup -n KAALCLAMAV-%{version}
 
 %build
-%cmake -G Ninja
+%cmake -S native -G Ninja
 %cmake_build
 
 %install

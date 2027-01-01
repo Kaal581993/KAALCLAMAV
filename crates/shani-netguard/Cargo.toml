@@ -2,6 +2,7 @@
 name = "shani-netguard"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Inbound download/package scanner (curl, wget, npm, pip, cargo) and outbound egress secret-leak guard"

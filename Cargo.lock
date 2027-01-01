@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "kaal-shani"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "shani-core",
  "shani-hwshield",
@@ -13,25 +13,25 @@ dependencies = [
 
 [[package]]
 name = "shani-core"
-version = "2.1.0"
+version = "2.1.1"
 
 [[package]]
 name = "shani-hwshield"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "shani-core",
 ]
 
 [[package]]
 name = "shani-mcp-proxy"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "shani-core",
 ]
 
 [[package]]
 name = "shani-netguard"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "shani-core",
 ]
