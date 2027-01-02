@@ -174,6 +174,46 @@ JSON-RPC proxy filtering **cannot** by itself completely confine a jailbroken MC
 
 ---
 
+## Testing Notes (`v2.3.0`, Commit `6693217`)
+
+Verified locally on Linux `x86_64` (`rustc 1.100.1`, targeting MSRV `1.85` / edition `2021`) and in GitHub Actions:
+
+| Suite / Check | Result | Notes |
+| --- | :---: | --- |
+| `cargo test --workspace` | **35 passed, 0 failed** | `shani-core` (17), `shani-mcp-proxy` (9 unit + 1 stdio integration), `shani-netguard` (4), `shani-hwshield` (3), `kaal-shani` (1 remediation exit-code integration) |
+| C17 Standalone (`build-standalone`, `-DENABLE_CLAMAV=OFF`) | **5/5 CTest passed** | `kaal_unit_tests`, `kaal_mcp_guard_tests`, `kaal_ids_boundary_tests`, `kaal_cli_help`, `kaal_cli_selftest` |
+| C17 Native (`build-native`) | **5/5 CTest passed** | Full native build with optional libraries enabled |
+| C17 ASan + UBSan (`build-asan`) | **5/5 CTest passed** | `kaal_mcp_guard_tests`: **94 checks, 0 failures**; `kaal_ids_boundary_tests`: **185 checks, 0 failures** |
+| Live smoke test (`~/.local/bin/`) | **Passed (exit `0`)** | `kaal-security-agent --self-test` passed; `kaal ids-audit --sniff-sec 1` flagged 3 promiscuous `veth*` interfaces and 3 `AF_PACKET` sockets as `review`, and emitted honest `KC_GAP` for `CAP_NET_RAW` |
+| Release workflow (`v2.3.0`, run [`53288297383`](https://github.com/Kaal581993/KAAL_SHANI_Security_Agent/actions/runs/53288297383)) | **Published (15 assets)** | Linux (`x86_64`, `aarch64`), Windows (`x64`, `arm64`), and Rust macOS (`aarch64-apple-darwin`) succeeded with `SHA256SUMS.txt` |
+
+### `tests/test_ids_sniffer.c` Boundary & Fuzz Coverage (185 checks + 1,024 fuzz frames)
+
+- **Frame & header boundaries:** exhaustive truncation lengths `0..53`, malformed IPv4 `IHL` (`0..15`) and TCP `doff` (`0..15`), and single/double `802.1Q` VLAN tags.
+- **DNS safety & tunneling:** self-referencing compression pointer loop, out-of-bounds pointer, two-node cycle, high-entropy 52-char tunneling label (`alert`), and benign DNS query (`none`).
+- **Network intrusion heuristics:** SYN scan threshold (11 unique ports no alert, duplicate retry and `ACK` ignored, 12th unique port `alert`), `>256`-slot source IP saturation, ARP MAC-flip detection, cleartext `Authorization: Basic` credential leak (secret value redacted in output), reverse-shell payload, and TLS ClientHello SNI IOC match (`pegasus-test.invalid` vs benign `example.org`).
+- **Rootkit, PCAP & safe quarantine:** known LKM names (`diamorphine`, `Reptile` vs `iwlwifi`), mock `/etc/ld.so.preload` check, valid and corrupt `.pcap` replay, and artifact quarantine policy (seals confirmed IOC `alert` file, refuses `review`-only hit, refuses `/etc/passwd`).
+- **Fuzz sweep:** deterministic 1,024-frame PRNG fuzz run executed under ASan/UBSan with zero crashes or sanitizer errors.
+
+### Reproduce Locally
+
+```sh
+cargo test --workspace
+ctest --test-dir build-standalone --output-on-failure
+ctest --test-dir build-native --output-on-failure
+ctest --test-dir build-asan -V --output-on-failure
+kaal-security-agent --self-test
+kaal ids-audit --sniff-sec 1
+```
+
+### Known Gaps & Not Tested
+
+- **macOS native C17 CI job:** `build-native-macos` failed in the `v2.3.0` release workflow (`continue-on-error: true`), so `v2.3.0` ships the Rust `kaal-shani-v2.3.0-aarch64-apple-darwin.tar.gz` binary on macOS without a native C17 macOS tarball.
+- **Privileged / cross-OS paths:** live `AF_PACKET` capture with `CAP_NET_RAW`/root, macOS `EndpointSecurity`, Windows `ETW`/Named Pipe IPC, and multi-GB `.pcap` throughput were not tested in this unprivileged Linux run.
+- **Detection scope:** IOC and heuristic checks cover public/user-supplied indicators only — not zero-day Pegasus or hidden kernel implants.
+
+---
+
 ## Honest Limitations (`KC_GAP`)
 
 - **Unprivileged Linux:** Reading other users' `/proc/<pid>/fd` requires elevated privileges; `fanotify` needs `CAP_SYS_ADMIN` and eBPF needs `CAP_BPF`/`CAP_PERFMON`. Missing visibility is emitted honestly as `KC_GAP`.

@@ -1,8 +1,8 @@
 class Kaalclamav < Formula
   desc "Lightweight C17 antivirus, kernel monitor, SSD TBW meter, and agentic threat suite"
   homepage "https://kaal581993.github.io/KAALCLAMAV/"
-  url "https://github.com/Kaal581993/KAAL_SHANI_Security_Agent/archive/refs/tags/v2.1.1.tar.gz"
-  sha256 "6f287726d6eaf79dd2baf4f2da7fcfff0ae7d01ffa65a41eb4bf997d42c6d3a0"
+  url "https://github.com/Kaal581993/KAAL_SHANI_Security_Agent/archive/refs/tags/v2.3.0.tar.gz"
+  sha256 "ec74c92b9cff703436f13dad926d0609e2cca5679d51eec6cb2ba13666f1024c"
   license "GPL-2.0-or-later"
 
   depends_on "cmake" => :build

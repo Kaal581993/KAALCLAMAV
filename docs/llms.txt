@@ -28,7 +28,8 @@
 - Full (`-DENABLE_CLAMAV=ON`, 3.64M ClamAV DB) 64 MiB corpus: `13.36 s`, `977.0 MiB` worker RSS, `0.000000220 TBW`
 
 ## Installation
-- Homebrew (live): `brew install Kaal581993/tap/kaalclamav`
-- Debian/Ubuntu: `curl -fsSL https://github.com/Kaal581993/KAALCLAMAV/releases/latest/download/kaalclamav-2.0.0-Linux.deb -o kaalclamav.deb && sudo apt install ./kaalclamav.deb`
-- Nix Flake: `nix run github:Kaal581993/KAALCLAMAV`
+- Homebrew (live): `brew install Kaal581993/tap/kaalclamav` (or `brew install Kaal581993/tap/kaal-shani`)
+- Scoop (live): `scoop bucket add kaal https://github.com/Kaal581993/scoop-bucket && scoop install kaal-shani`
+- Debian/Ubuntu: `curl -fsSL https://github.com/Kaal581993/KAAL_SHANI_Security_Agent/releases/download/v2.3.0/kaalclamav-2.3.0-Linux-standalone-x86_64.deb -o kaalclamav.deb && sudo apt install ./kaalclamav.deb`
+- Nix Flake: `nix run github:Kaal581993/KAAL_SHANI_Security_Agent`
 - Source (standalone): `cmake -B build -DENABLE_CLAMAV=OFF -DKAAL_ENABLE_UI=OFF && cmake --build build -j && ctest --test-dir build`
