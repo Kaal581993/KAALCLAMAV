@@ -1,6 +1,12 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "kaal_firewall.h"
 #include "kaalclam.h"
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
+#include <arpa/inet.h>
+#endif
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -44,17 +50,39 @@ void kaal_fw_policy_default(kaal_fw_policy_t *policy) {
 bool kaal_fw_validate_ip_or_cidr(const char *ip) {
     if (!ip || !*ip || strlen(ip) > 63)
         return false;
-    bool has_slash = false;
-    for (const char *p = ip; *p; ++p) {
-        if (*p == '/') {
-            if (has_slash)
-                return false;
-            has_slash = true;
-        } else if (!isxdigit((unsigned char)*p) && *p != '.' && *p != ':') {
+    char addr[64];
+    const char *slash = strchr(ip, '/');
+    int has_prefix = 0;
+    unsigned long prefix = 0;
+    if (slash) {
+        if (strchr(slash + 1, '/') != NULL)
             return false;
+        size_t alen = (size_t)(slash - ip);
+        if (alen == 0 || alen >= sizeof(addr))
+            return false;
+        memcpy(addr, ip, alen);
+        addr[alen] = '\0';
+        const char *p = slash + 1;
+        if (!*p || (p[0] == '0' && p[1] != '\0'))
+            return false;
+        for (const char *q = p; *q; ++q) {
+            if (!isdigit((unsigned char)*q))
+                return false;
+            prefix = prefix * 10UL + (unsigned long)(*q - '0');
+            if (prefix > 128UL)
+                return false;
         }
+        has_prefix = 1;
+    } else {
+        snprintf(addr, sizeof(addr), "%s", ip);
     }
-    return true;
+    struct in_addr v4;
+    if (inet_pton(AF_INET, addr, &v4) == 1)
+        return !has_prefix || prefix <= 32UL;
+    struct in6_addr v6;
+    if (inet_pton(AF_INET6, addr, &v6) == 1)
+        return !has_prefix || prefix <= 128UL;
+    return false;
 }
 #endif
 
@@ -104,8 +132,12 @@ bool kaal_fw_render(const kaal_fw_policy_t *policy, char *out, size_t out_sz) {
                              : "    type filter hook input priority 0; policy accept;\n");
         pos = append_fmt(out, out_sz, pos,
                          "    iifname \"lo\" accept\n"
+                         "    ct state invalid drop\n"
                          "    ct state established,related accept\n"
-                         "    ct state invalid drop\n");
+                         "    ip protocol icmp icmp type { echo-reply, destination-unreachable, time-exceeded } accept\n"
+                         "    ip6 nexthdr icmpv6 icmpv6 type { echo-reply, destination-unreachable, packet-too-big, time-exceeded, parameter-problem, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert, mld-listener-query, mld2-listener-report } accept\n"
+                         "    udp sport 67 udp dport 68 accept\n"
+                         "    udp sport 547 udp dport 546 accept\n");
         if (policy->allow_ssh)
             pos = append_fmt(out, out_sz, pos, "    tcp dport 22 ct state new accept\n");
         for (size_t i = 0; i < policy->blocked_ip_count; ++i) {
@@ -124,12 +156,15 @@ bool kaal_fw_render(const kaal_fw_policy_t *policy, char *out, size_t out_sz) {
                              : "    type filter hook output priority 0; policy accept;\n");
         pos = append_fmt(out, out_sz, pos,
                          "    oifname \"lo\" accept\n"
+                         "    ct state invalid drop\n"
                          "    ct state established,related accept\n");
         for (size_t i = 0; i < policy->isolated_uid_count; ++i) {
             snprintf(tmp, sizeof(tmp), "    meta skuid %u drop\n", policy->isolated_uids[i]);
             pos = append_fmt(out, out_sz, pos, tmp);
         }
         for (size_t i = 0; i < policy->blocked_ip_count; ++i) {
+            if (!kaal_fw_validate_ip_or_cidr(policy->blocked_ips[i]))
+                return false;
             snprintf(tmp, sizeof(tmp),
                      strchr(policy->blocked_ips[i], ':') ? "    ip6 daddr %s drop\n"
                                                          : "    ip daddr %s drop\n",
@@ -137,6 +172,12 @@ bool kaal_fw_render(const kaal_fw_policy_t *policy, char *out, size_t out_sz) {
             pos = append_fmt(out, out_sz, pos, tmp);
         }
         if (policy->default_drop_outbound) {
+            pos = append_fmt(out, out_sz, pos,
+                             "    ip protocol icmp accept\n"
+                             "    ip6 nexthdr icmpv6 accept\n"
+                             "    udp sport 68 udp dport 67 accept\n"
+                             "    udp sport 546 udp dport 547 accept\n"
+                             "    udp dport 123 accept\n");
             if (policy->allow_dns_egress)
                 pos = append_fmt(out, out_sz, pos, "    udp dport 53 accept\n    tcp dport 53 accept\n");
             if (policy->allow_http_https_egress)
@@ -152,6 +193,7 @@ bool kaal_fw_render(const kaal_fw_policy_t *policy, char *out, size_t out_sz) {
                          "# KAALCLAMAV iptables ruleset\n"
                          "iptables -N KAALCLAMAV_OUT 2>/dev/null || iptables -F KAALCLAMAV_OUT\n"
                          "iptables -A KAALCLAMAV_OUT -o lo -j ACCEPT\n"
+                         "iptables -A KAALCLAMAV_OUT -m conntrack --ctstate INVALID -j DROP\n"
                          "iptables -A KAALCLAMAV_OUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT\n");
         for (size_t i = 0; i < policy->isolated_uid_count; ++i) {
             snprintf(tmp, sizeof(tmp),
@@ -169,12 +211,17 @@ bool kaal_fw_render(const kaal_fw_policy_t *policy, char *out, size_t out_sz) {
             }
         }
         if (policy->default_drop_outbound) {
+            pos = append_fmt(out, out_sz, pos,
+                             "iptables -A KAALCLAMAV_OUT -p icmp -j ACCEPT\n"
+                             "iptables -A KAALCLAMAV_OUT -p udp --sport 68 --dport 67 -j ACCEPT\n"
+                             "iptables -A KAALCLAMAV_OUT -p udp --dport 123 -j ACCEPT\n");
             if (policy->allow_dns_egress)
                 pos = append_fmt(out, out_sz, pos,
                                  "iptables -A KAALCLAMAV_OUT -p udp --dport 53 -j ACCEPT\n"
                                  "iptables -A KAALCLAMAV_OUT -p tcp --dport 53 -j ACCEPT\n");
             if (policy->allow_http_https_egress)
                 pos = append_fmt(out, out_sz, pos,
+                                 "iptables -A KAALCLAMAV_OUT -p tcp --dport 80 -j ACCEPT\n"
                                  "iptables -A KAALCLAMAV_OUT -p tcp --dport 443 -j ACCEPT\n");
             pos = append_fmt(out, out_sz, pos, "iptables -A KAALCLAMAV_OUT -j DROP\n");
         }
@@ -185,7 +232,8 @@ bool kaal_fw_render(const kaal_fw_policy_t *policy, char *out, size_t out_sz) {
     if (policy->backend == KAAL_FW_PF) {
         pos = append_fmt(out, out_sz, pos,
                          "# KAALCLAMAV macOS pf anchor (com.kaalclamav)\n"
-                         "pass quick on lo0 all\n");
+                         "pass quick on lo0 all\n"
+                         "pass in quick proto { icmp, ipv6-icmp } all keep state\n");
         if (policy->allow_ssh)
             pos = append_fmt(out, out_sz, pos, "pass in proto tcp to any port 22 keep state\n");
         for (size_t i = 0; i < policy->blocked_ip_count; ++i) {
@@ -197,6 +245,20 @@ bool kaal_fw_render(const kaal_fw_policy_t *policy, char *out, size_t out_sz) {
         for (size_t i = 0; i < policy->isolated_uid_count; ++i) {
             snprintf(tmp, sizeof(tmp), "block drop out quick user %u\n", policy->isolated_uids[i]);
             pos = append_fmt(out, out_sz, pos, tmp);
+        }
+        if (policy->default_drop_outbound) {
+            pos = append_fmt(out, out_sz, pos,
+                             "pass out quick proto { icmp, ipv6-icmp } all keep state\n"
+                             "pass out quick proto udp to any port 123 keep state\n");
+            if (policy->allow_dns_egress)
+                pos = append_fmt(out, out_sz, pos,
+                                 "pass out quick proto { tcp, udp } to any port 53 keep state\n");
+            if (policy->allow_http_https_egress)
+                pos = append_fmt(out, out_sz, pos,
+                                 "pass out quick proto tcp to any port { 80, 443 } keep state\n");
+            pos = append_fmt(out, out_sz, pos, "block drop out all\n");
+        } else {
+            pos = append_fmt(out, out_sz, pos, "pass out all keep state\n");
         }
         if (policy->default_drop_inbound)
             pos = append_fmt(out, out_sz, pos, "block drop in all\n");

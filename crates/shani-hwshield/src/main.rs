@@ -13,8 +13,32 @@ fn print_snapshot() {
         .map(|f| f.to_json())
         .collect::<Vec<_>>()
         .join(",");
+    let wifi_stats_json = snap
+        .wifi_stats
+        .iter()
+        .map(|w| {
+            format!(
+                "{{\"name\":\"{}\",\"operstate\":\"{}\",\"is_up\":{},\"default_route\":{},\"rx_bytes\":{},\"tx_bytes\":{},\"rx_packets\":{},\"tx_packets\":{}}}",
+                json_escape(&w.name),
+                json_escape(&w.operstate),
+                w.is_up,
+                w.has_default_route,
+                w.rx_bytes,
+                w.tx_bytes,
+                w.rx_packets,
+                w.tx_packets
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let def_routes_json = snap
+        .default_route_ifaces
+        .iter()
+        .map(|d| format!("\"{}\"", json_escape(d)))
+        .collect::<Vec<_>>()
+        .join(",");
     println!(
-        "{{\"video_nodes\":{},\"mic_capture_nodes\":{},\"audio_sockets\":{},\"wifi_interfaces\":[{}],\"established_tcp\":{},\"webcam_holders\":{},\"mic_holders\":{},\"fd_denied\":{},\"findings\":[{}]}}",
+        "{{\"video_nodes\":{},\"mic_capture_nodes\":{},\"audio_sockets\":{},\"wifi_interfaces\":[{}],\"wifi_stats\":[{}],\"default_route_ifaces\":[{}],\"host_non_loopback_tcp_established\":{},\"webcam_holders\":{},\"mic_holders\":{},\"fd_denied\":{},\"findings\":[{}]}}",
         snap.video_nodes.len(),
         snap.mic_capture_nodes.len(),
         snap.audio_server_sockets.len(),
@@ -23,6 +47,8 @@ fn print_snapshot() {
             .map(|w| format!("\"{}\"", json_escape(w)))
             .collect::<Vec<_>>()
             .join(","),
+        wifi_stats_json,
+        def_routes_json,
         snap.active_tcp_established,
         snap.webcam_holders.len(),
         snap.mic_holders.len(),

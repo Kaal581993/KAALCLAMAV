@@ -632,16 +632,34 @@ static void test_suite_v2(void) {
         kaal_fw_policy_t pol;
         kaal_fw_policy_default(&pol);
         pol.backend = KAAL_FW_NFTABLES;
+        pol.default_drop_outbound = true;
         CHECK(kaal_fw_policy_add_blocked_ip(&pol, "203.0.113.10/32"));
+        CHECK(kaal_fw_policy_add_blocked_ip(&pol, "2001:db8::1/128"));
         CHECK(!kaal_fw_policy_add_blocked_ip(&pol, "1.2.3.4; rm -rf /"));
+        CHECK(!kaal_fw_policy_add_blocked_ip(&pol, "999.999.999.999"));
+        CHECK(!kaal_fw_policy_add_blocked_ip(&pol, "1.2.3.4/33"));
+        CHECK(!kaal_fw_policy_add_blocked_ip(&pol, "2001:db8::1/129"));
+        CHECK(!kaal_fw_policy_add_blocked_ip(&pol, "1.2.3.4/"));
         CHECK(kaal_fw_policy_add_isolated_uid(&pol, 1050));
         char rules[4096];
         CHECK(kaal_fw_render(&pol, rules, sizeof(rules)));
         CHECK(strstr(rules, "table inet kaalclamav") != NULL);
         CHECK(strstr(rules, "203.0.113.10/32") != NULL);
         CHECK(strstr(rules, "meta skuid 1050 drop") != NULL);
+        CHECK(strstr(rules, "udp sport 67 udp dport 68 accept") != NULL);
+        CHECK(strstr(rules, "nd-neighbor-solicit") != NULL);
+        CHECK(strstr(rules, "tcp dport { 80, 443 } accept") != NULL);
+        pol.backend = KAAL_FW_IPTABLES;
+        CHECK(kaal_fw_render(&pol, rules, sizeof(rules)) &&
+              strstr(rules, "--dport 80 -j ACCEPT") != NULL &&
+              strstr(rules, "--dport 443 -j ACCEPT") != NULL &&
+              strstr(rules, "--ctstate INVALID -j DROP") != NULL);
         pol.backend = KAAL_FW_PF;
-        CHECK(kaal_fw_render(&pol, rules, sizeof(rules)) && strstr(rules, "block drop") != NULL);
+        CHECK(kaal_fw_render(&pol, rules, sizeof(rules)) && strstr(rules, "block drop") != NULL &&
+              strstr(rules, "pass out quick proto tcp to any port { 80, 443 }") != NULL);
+        pol.default_drop_outbound = false;
+        CHECK(kaal_fw_render(&pol, rules, sizeof(rules)) &&
+              strstr(rules, "pass out all keep state") != NULL);
         pol.backend = KAAL_FW_NETSH;
         CHECK(kaal_fw_render(&pol, rules, sizeof(rules)) && strstr(rules, "netsh advfirewall") != NULL);
     }
