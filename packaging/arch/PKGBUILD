@@ -1,6 +1,6 @@
 # Maintainer: KAALCLAMAV Project <security@kaalclamav.org>
 pkgname=kaalclamav
-pkgver=2.2.1
+pkgver=2.2.2
 pkgrel=1
 pkgdesc="Cross-platform C17 antivirus, eBPF/kernel monitor, SSD TBW meter, and agentic threat suite"
 arch=('x86_64' 'aarch64')
@@ -11,7 +11,7 @@ makedepends=('cmake' 'ninja' 'clang' 'pkgconf')
 provides=('kaalclam')
 conflicts=('kaalclam')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('470cc4b35f961c4f479fc7b7473611d089e27227ffc8c7192e9914787d9b405c')
+sha256sums=('49d1f92926d41753b471f8d42736582d9eac275c3fd88f972a21da4c0312761d')
 
 build() {
   cmake -B build -S "KAAL_SHANI_Security_Agent-$pkgver/native" -G Ninja \
