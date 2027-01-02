@@ -16,7 +16,7 @@
         in {
           default = pkgs.stdenv.mkDerivation {
             pname = "kaal-security-agent";
-            version = "2.2.2";
+            version = "2.3.0";
             src = self;
 
             nativeBuildInputs = [ pkgs.cmake pkgs.ninja pkgs.pkg-config ];

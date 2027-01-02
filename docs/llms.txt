@@ -5,7 +5,7 @@
 ## Project Facts
 - Repository: https://github.com/Kaal581993/KAAL_SHANI_Security_Agent
 - Documentation SPA: https://kaal581993.github.io/KAALCLAMAV/
-- Version: 2.2.2
+- Version: 2.3.0
 - License: GNU GPL-2.0-or-later (with OpenSSL linking exception)
 - Language: Rust (MSRV 1.85, edition 2021 across both `crates/*` and `rust/*`) + C17 (+ optional Qt6 C++ desktop UI `kaal-security-agent-ui`; zero Python)
 - Standalone mode: `-DENABLE_CLAMAV=OFF` runs with zero external signature DB dependency
@@ -16,6 +16,7 @@
 - **60s Kill-Chain & AI/MCP Shield** (`src/rules/behavior_engine.c`): PID-tree correlation (credential access + staging/egress), LOLBin/supply-chain guard (`npm`, `pip`, `uv`, `cargo`, `brew`, `xattr -d com.apple.quarantine`, PowerShell `-enc`), structural `mcpServers` JSON inspection (Claude Desktop, Cursor, VS Code, Windsurf, Antigravity), and `CRITICAL_AGENTIC_ESCAPE`.
 - **C2 Detector** (`src/net/c2_detector.c`): Welford low-jitter beacon detection, raw-IP script heuristic, unsigned DoH check.
 - **Firewall Policy Renderer** (`src/net/firewall_builder.c`): Strictly validated (`inet_pton` / CIDR bounds) minimal `nftables`/`iptables`/`pf`/`netsh` rulesets including DHCPv4/v6, ICMPv4/ICMPv6 ND/PMTUD, and `ct state invalid drop` (`--firewall-print`, `--firewall-apply`, `--firewall-rollback`). Not a full replacement for `ufw`/`firewalld`.
+- **Packet/Intrusion Inspector & Rootkit Heuristics** (`native/src/net/ids_sniffer.c`): `kaal ids-audit` — bounds-checked Ethernet/IPv4/IPv6/ARP/TCP/UDP/DNS/TLS SNI/HTTP Host parsing, SYN-scan/ARP-spoof/DNS-tunnel/cleartext-secret/shell-payload detection, offline `.pcap` replay, live Linux `AF_PACKET` capture (emits `KC_GAP` without `CAP_NET_RAW`), `/etc/ld.so.preload` & known-LKM checks, and opt-in safe quarantine for confirmed IOC artifact hits.
 - **Cross-View Anti-Rootkit**: Linux `/proc` vs `getpgid`, macOS `proc_listallpids` vs `sysctl(KERN_PROC_ALL)`, Windows `Toolhelp32` vs `EnumProcesses`.
 - **MCP & Untrusted Tool Safety-Net** (`native/src/mcp_guard.c`, `native/include/mcp_guard.h`): Pre-execution `kaal mcp-audit` (credential/keychain harvesting, `postinstall`/Python hooks, base64/eval droppers, embedded ELF/Mach-O/PE binaries, `<IMPORTANT>`/zero-width poisoning, webhook exfil domains), runtime `SIGSTOP`/`NtSuspendProcess` containment, safe `kaal mcp-remove <server> --quarantine` (never auto-quarantines argument dirs; supports `--quarantine-target` and `kaal mcp-restore <id>`), and `.bak` JSON config pruning.
 - **Jailbroken MCP Defense in Depth**: Strict RFC 8259 fail-closed JSON-RPC firewall (`crates/shani-core/src/json.rs` + `crates/shani-mcp-proxy`) layered with OS sandboxing (`bwrap`/Seatbelt/Job Objects) and runtime process-tree containment.

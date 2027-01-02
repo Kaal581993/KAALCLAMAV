@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "kaal_firewall.h"
+#include "kaal_ids.h"
 #include "kaal_ipc.h"
 #include "kaal_json.h"
 #include "kaal_quarantine.h"
@@ -113,6 +114,9 @@ static void usage(FILE *out) {
         "  mcp-audit [PATH|CONFIG] [--fix] [--json] [--state-dir DIR]\n"
         "  mcp-remove <SERVER> [--config PATH] [--quarantine] [--quarantine-target PATH] [--pgid PID] [--state-dir DIR]\n"
         "  mcp-restore <ID> [--to PATH] [--state-dir DIR]\n"
+        "  ids-audit [--pcap FILE] [--sniff-sec SEC] [--iface IFACE] [--artifacts DIR] [--quarantine] [--ioc-file FILE] [--state-dir DIR]\n",
+        out);
+    fputs(
         "  --firewall-block-ip IP  Add IP/CIDR egress/ingress block rule (repeatable)\n"
         "  --firewall-isolate-uid UID  Drop outbound traffic from UID (repeatable)\n"
         "  --firewall-apply        Apply atomic nftables ruleset (requires root/CAP_NET_ADMIN)\n"
@@ -784,6 +788,16 @@ static void explain_alert_human(const char *code, const char *level, const char 
         *out_summary = "MCP / AI tool safety warning";
         *out_why = "An AI assistant tool configuration or runner triggered a safety rule "
                    "(workspace escape, sensitive file access, or suspicious hook).";
+        *out_action = !strcmp(level, "alert") ? "Investigate now" : "Verify provenance";
+    } else if (!strncmp(code, "ids.", 4)) {
+        *out_summary = "Network intrusion or packet anomaly detected";
+        *out_why = "Packet/sniffer inspection flagged a port scan, ARP flip, high-entropy DNS "
+                   "query, cleartext secret leak, shell payload, or known IOC.";
+        *out_action = !strcmp(level, "alert") ? "Investigate now" : "Verify provenance";
+    } else if (!strncmp(code, "rootkit.", 8)) {
+        *out_summary = "Rootkit / implant persistence indicator";
+        *out_why = "An unexpected preload file, known rootkit module name, or anonymous memory "
+                   "executable was observed (heuristic check, not zero-day proof).";
         *out_action = !strcmp(level, "alert") ? "Investigate now" : "Verify provenance";
     } else if (!strcmp(level, "unavailable")) {
         *out_summary = "Visibility limit (not a threat)";
@@ -1491,6 +1505,15 @@ static int handle_quarantine_cli(struct kc_config *cfg) {
     return 0;
 }
 
+static void ids_cli_emit_hook(enum kc_level level, const char *code, const char *subject,
+                              const char *detail, void *user_data) {
+    (void)user_data;
+    static const char *lnames[] = {"info", "review", "alert", "KC_GAP"};
+    if (level >= KC_REVIEW)
+        printf("  [%-6s] %s (%s) — %s\n", lnames[level], code ? code : "", subject ? subject : "",
+               detail ? detail : "");
+}
+
 static int handle_mcp_subcommand(int argc, char **argv) {
     const char *sub = argv[1];
     char home[PATH_MAX] = {0};
@@ -1657,13 +1680,116 @@ static int handle_mcp_subcommand(int argc, char **argv) {
         }
         return 0;
     }
+    if (!strcmp(sub, "ids-audit")) {
+        const char *pcap_path = NULL;
+        const char *iface = NULL;
+        const char *art_dir = NULL;
+        const char *ioc_file = NULL;
+        unsigned sniff_sec = 0;
+        bool quarantine = false;
+        for (int i = 2; i < argc; ++i) {
+            if (!strcmp(argv[i], "--pcap") && i + 1 < argc)
+                pcap_path = argv[++i];
+            else if (!strcmp(argv[i], "--iface") && i + 1 < argc)
+                iface = argv[++i];
+            else if (!strcmp(argv[i], "--sniff-sec") && i + 1 < argc) {
+                uint64_t v = 0;
+                if (kc_number(argv[++i], 1, 300, &v))
+                    sniff_sec = (unsigned)v;
+            } else if (!strcmp(argv[i], "--artifacts") && i + 1 < argc)
+                art_dir = argv[++i];
+            else if (!strcmp(argv[i], "--ioc-file") && i + 1 < argc)
+                ioc_file = argv[++i];
+            else if (!strcmp(argv[i], "--quarantine"))
+                quarantine = true;
+            else if (!strcmp(argv[i], "--state-dir") && i + 1 < argc)
+                snprintf(state, sizeof(state), "%s", argv[++i]);
+            else if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) {
+                puts("Usage: kaal-security-agent ids-audit [--pcap FILE] [--sniff-sec SEC] "
+                     "[--iface IFACE] [--artifacts DIR] [--ioc-file FILE] [--quarantine] "
+                     "[--state-dir DIR]");
+                return 0;
+            } else {
+                fprintf(stderr, "ids-audit: unknown argument '%s'\n", argv[i]);
+                return 2;
+            }
+        }
+        struct kc_context *ictx = calloc(1, sizeof(*ictx));
+        if (!ictx)
+            return 2;
+        ictx->report_fd = -1;
+        ictx->report_full = true; /* CLI summary mode: emit via hook without opening a report file */
+        ictx->emit_hook = ids_cli_emit_hook;
+        ictx->started_ms = kc_mono_ms();
+        snprintf(ictx->cfg.state, sizeof(ictx->cfg.state), "%s", state);
+        kaal_ioc_store_t iocs;
+        kaal_ioc_init(&iocs);
+        char ierr[256] = {0};
+        if (ioc_file && *ioc_file) {
+            if (!kaal_ioc_load_ndjson(&iocs, ioc_file, ierr, sizeof(ierr)))
+                fprintf(stderr, "ids-audit: failed loading IOC file %s: %s\n", ioc_file, ierr);
+        } else {
+            const char *cand[] = {"rules/default_iocs.ndjson", "native/rules/default_iocs.ndjson",
+                                  "/usr/share/kaalclamav/rules/default_iocs.ndjson"};
+            for (size_t k = 0; k < 3; ++k) {
+                if (access(cand[k], R_OK) == 0) {
+                    (void)kaal_ioc_load_ndjson(&iocs, cand[k], ierr, sizeof(ierr));
+                    break;
+                }
+            }
+        }
+        kaal_ids_ctx_t *ids = kaal_ids_create(ictx, &iocs);
+        if (!ids) {
+            kaal_ioc_destroy(&iocs);
+            free(ictx);
+            return 2;
+        }
+        unsigned sniff_findings = kaal_ids_audit_sniffers(ids);
+        unsigned rk_findings = kaal_ids_audit_rootkit_and_spyware(ids, NULL);
+        uint64_t pcap_pkts = 0, pcap_alerts = 0;
+        if (pcap_path) {
+            char perr[256] = {0};
+            if (!kaal_ids_replay_pcap(ids, pcap_path, &tbw, &pcap_pkts, &pcap_alerts, perr,
+                                      sizeof(perr)))
+                fprintf(stderr, "ids-audit: pcap replay error: %s\n", perr);
+        }
+        uint64_t live_pkts = 0, live_alerts = 0;
+        if (sniff_sec > 0) {
+            char lerr[256] = {0};
+            if (!kaal_ids_sniff_live(ids, iface, sniff_sec, 50000, &live_pkts, &live_alerts, lerr,
+                                     sizeof(lerr)))
+                fprintf(stderr, "ids-audit: live capture KC_GAP: %s\n", lerr);
+        }
+        unsigned art_hits = 0, art_quarantined = 0;
+        if (art_dir)
+            art_hits = kaal_ids_audit_artifact_dir(ids, art_dir, quarantine, state, &tbw,
+                                                   &art_quarantined);
+
+        printf("IDS / Rootkit / Spyware IOC Audit (v" KC_VERSION ")\n"
+               "  Promiscuous/sniffer findings: %u\n"
+               "  Rootkit/implant heuristics:   %u\n"
+               "  PCAP replayed:                %llu packets (%llu alerts)\n"
+               "  Live capture:                 %llu packets (%llu alerts)\n"
+               "  Artifact IOC alerts:          %u (quarantined: %u)\n"
+               "  Summary counters:             alerts=%llu review=%llu gaps=%llu\n",
+               sniff_findings, rk_findings, (unsigned long long)pcap_pkts,
+               (unsigned long long)pcap_alerts, (unsigned long long)live_pkts,
+               (unsigned long long)live_alerts, art_hits, art_quarantined,
+               (unsigned long long)ictx->stats.alerts, (unsigned long long)ictx->stats.review,
+               (unsigned long long)ictx->stats.gaps);
+        int rc = ictx->stats.alerts > 0 ? 1 : 0;
+        kaal_ids_destroy(ids);
+        kaal_ioc_destroy(&iocs);
+        free(ictx);
+        return rc;
+    }
     return -1;
 }
 
 int main(int argc, char **argv) {
     umask(0077);
     if (argc >= 2 && (!strcmp(argv[1], "mcp-audit") || !strcmp(argv[1], "mcp-remove") ||
-                      !strcmp(argv[1], "mcp-restore")))
+                      !strcmp(argv[1], "mcp-restore") || !strcmp(argv[1], "ids-audit")))
         return handle_mcp_subcommand(argc, argv);
     struct kc_context *c = calloc(1, sizeof(*c));
     if (!c)

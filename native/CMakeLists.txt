@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(KAALCLAMAV VERSION 2.2.2 LANGUAGES C CXX)
+project(KAALCLAMAV VERSION 2.3.0 LANGUAGES C CXX)
 
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -74,6 +74,7 @@ set(KAAL_CORE_SOURCES
     src/rules/yara_engine.c
     src/net/c2_detector.c
     src/net/firewall_builder.c
+    src/net/ids_sniffer.c
     src/updater/updater_core.c
     src/apps/apps_scan.c
 )
@@ -245,6 +246,9 @@ add_test(NAME kaal_unit_tests COMMAND test_kaalclam)
 add_executable(test_mcp_guard "${KAAL_REPO_ROOT}/tests/test_mcp_guard.c")
 target_link_libraries(test_mcp_guard PRIVATE kaal_core)
 add_test(NAME kaal_mcp_guard_tests COMMAND test_mcp_guard)
+add_executable(test_ids_sniffer "${KAAL_REPO_ROOT}/tests/test_ids_sniffer.c")
+target_link_libraries(test_ids_sniffer PRIVATE kaal_core)
+add_test(NAME kaal_ids_boundary_tests COMMAND test_ids_sniffer)
 add_test(NAME kaal_cli_help COMMAND kaalclamav --help)
 add_test(NAME kaal_cli_selftest COMMAND kaalclamav --self-test)
 

@@ -69,7 +69,8 @@ flowchart TB
 - **Device & Interface Snapshot Monitor (`crates/shani-hwshield`):** Enumerates `/dev/video*` webcam nodes, `/dev/snd/pcm*c` capture nodes, PipeWire/PulseAudio sockets, recording processes (`pw-record`, `parecord`, `ffmpeg`, `arecord`), and per-interface wireless status (`operstate`, default-route membership from `/proc/net/{route,ipv6_route}`, and sysfs `tx_bytes`/`rx_bytes` counters). Non-loopback host TCP counts are reported separately across all interfaces and never attributed solely to Wi-Fi.
 - **Inbound/Outbound NetGuard (`crates/shani-netguard`):** Pure-Rust FIPS-180-4 SHA-256 hashing, inert EICAR check, package manifest checks (`package.json` lifecycle scripts, `setup.py`, `build.rs`), outbound secret-leak blocking, and optional on-demand `clamscan` worker.
 - **MCP & Untrusted Tool Safety-Net (`native/src/mcp_guard.c`, `native/include/mcp_guard.h`):** Pre-execution static/supply-chain audit (`kaal mcp-audit`) across macOS/Linux/Windows MCP client configs, `package.json` lifecycle hooks, `pyproject.toml`/`setup.py`, embedded Mach-O/ELF/PE binaries in `node_modules`/`assets`, tool-poisoning tags (`<IMPORTANT>`, zero-width Unicode), and unauthorized webhook domains. Includes runtime process-tree containment (`SIGSTOP` / `NtSuspendProcess` on credential/canary access by MCP runners), safe removal with `.bak` config pruning (`kaal mcp-remove <server> --quarantine`), and non-executable quarantine vault manifests with SSD TBW metering.
-- **Native C17 Kernel Telemetry & SSD TBW (`native/`):** Preserves `native/src/bpf/kaal_trace.bpf.c`, `native/src/tbw.c`, `native/src/updater/updater_core.c`, `native/rules/agentic_threats.yar`, anti-ransomware canaries, 60s kill-chain correlation, and the Qt6 desktop UI (`kaal-shani-ui`).
+- **Packet/Intrusion Inspector, Sniffer & Rootkit Heuristics (`native/src/net/ids_sniffer.c`, `native/include/kaal_ids.h`):** Strictly bounds-checked Ethernet (incl. 802.1Q/QinQ), IPv4/IPv6, ARP, TCP, UDP, DNS qname (loop-protected), TLS ClientHello SNI, and HTTP `Host:` parser. Detects SYN port scans, ARP MAC flips, high-entropy DNS tunneling, cleartext credential leaks (values redacted), reverse-shell payloads, promiscuous/`AF_PACKET` sniffers, `/etc/ld.so.preload`, known rootkit LKM names, and `memfd:` execution. Supports offline `.pcap` replay (`--pcap FILE`), live Linux `AF_PACKET` capture (`--sniff-sec`, honest `KC_GAP` without `CAP_NET_RAW`), and opt-in safe quarantine for confirmed IOC artifact matches (`--artifacts DIR --ioc-file FILE --quarantine`). *(Public IOCs and heuristics only — not a guarantee against zero-day kernel/Pegasus implants.)*
+- **Native C17 Kernel Telemetry & SSD TBW (`native/`):** Preserves `native/src/bpf/kaal_trace.bpf.c`, `native/src/tbw.c`, `native/src/updater/updater_core.c`, `native/rules/agentic_threats.yar`, anti-ransomware canaries, 60s kill-chain correlation, and the Qt6 desktop UI (`kaal-security-agent-ui`).
 
 ---
 
@@ -124,6 +125,11 @@ kaal mcp-restore <quarantine-id>
 
 # Wrap an MCP server behind the live stdio firewall
 shani-mcp-proxy --mode stdio --client claude --workspace "$PWD" -- npx -y @modelcontextprotocol/server-filesystem "$PWD"
+
+# Active packet/intrusion, sniffer, rootkit & IOC audit (offline PCAP or live CAP_NET_RAW)
+kaal ids-audit
+kaal ids-audit --pcap capture.pcap --ioc-file iocs.ndjson
+kaal ids-audit --artifacts /path/to/suspicious-dir --ioc-file iocs.ndjson --quarantine
 
 # Start native C17 daemon + Qt6 UI
 kaal-security-agent --watch --ipc &
