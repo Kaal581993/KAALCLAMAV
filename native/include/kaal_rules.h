@@ -49,7 +49,12 @@ bool kaal_yara_load_file(kaal_yara_engine_t *eng, const char *file_path, unsigne
                          char *err, size_t err_sz);
 int kaal_yara_scan_buffer(const kaal_yara_engine_t *eng, const void *buf, size_t len,
                           const char *subject, struct kc_context *ctx);
+int kaal_yara_scan_buffer_ex(const kaal_yara_engine_t *eng, const void *buf, size_t len,
+                             const char *subject, struct kc_context *ctx,
+                             int *out_alert_matches, int *out_review_matches);
 int kaal_yara_scan_file(const kaal_yara_engine_t *eng, const char *path, struct kc_context *ctx);
+int kaal_yara_scan_file_ex(const kaal_yara_engine_t *eng, const char *path, struct kc_context *ctx,
+                           int *out_alert_matches, int *out_review_matches);
 const char *kaal_yara_backend_name(void);
 
 /* Dynamic NDJSON IOC store */

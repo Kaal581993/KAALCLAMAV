@@ -65,7 +65,7 @@ flowchart TB
 ## Core Capabilities
 
 - **Skill, Instruction & Plugin Guard (`crates/shani-core/src/skill_guard.rs`):** Recursively scans `SKILL.md`, `AGENTS.md`, `CLAUDE.md`, `mcpServers` JSON configs, and local plugins for zero-width/BOM/bidi Unicode injections (`\u{200B}`, `\u{200C}`, `\u{200D}`, `\u{FEFF}`), remote pipe-to-shell (`curl|sh`, `wget|bash`), unpinned `npx -y @latest`, and `.ssh`/`.aws`/`.env` credential exfiltration. `--remediate` backs up originals to a reversible vault, strips hidden payloads, and emits JSON or SARIF v2.1.0 reports.
-- **MCP Runtime Firewall (`crates/shani-mcp-proxy`):** Intercepts `stdio` and loopback HTTP JSON-RPC tool calls (`read_file`, `execute_command`, `fetch_url`, `install_package`) for **Claude Code**, **OpenAI Codex**, **AGV**, and **Cursor**. Decodes base64/hex payloads before inspection, redacts secrets/PII in tool responses, enforces workspace confinement (`CRITICAL_AGENTIC_ESCAPE`), and fails closed with JSON-RPC `-32001` on sensitive-path + outbound-egress combinations.
+- **MCP Runtime Firewall (`crates/shani-mcp-proxy`):** Intercepts `stdio` and loopback HTTP JSON-RPC tool calls (`read_file`, `execute_command`, `fetch_url`, `install_package`) for **Claude Code**, **OpenAI Codex**, **AGV**, and **Cursor** using a strict RFC 8259 JSON parser (`crates/shani-core/src/json.rs`) that preserves duplicate keys, decodes `\uXXXX`/surrogate escapes in keys and values, inspects nested arrays and camelCase path parameters (`filePath`, `workingDirectory`, `uri`, etc.), blocks symlinked-parent escapes even for non-existent files, and fails closed on truncated/chunked HTTP bodies. Redacts secrets/PII in tool responses and returns JSON-RPC `-32001` on alert or malformed input.
 - **Hardware Privacy Shield (`crates/shani-hwshield`):** Monitors `/dev/video*` webcam nodes, `/dev/snd/pcm*c` capture nodes, PipeWire/PulseAudio sockets, unauthorized recording processes (`pw-record`, `parecord`, `ffmpeg`), and `/sys/class/net/wl*` Wi-Fi egress.
 - **Inbound/Outbound NetGuard (`crates/shani-netguard`):** Pure-Rust FIPS-180-4 SHA-256 hashing, inert EICAR check, package manifest checks (`package.json` lifecycle scripts, `setup.py`, `build.rs`), outbound secret-leak blocking, and optional on-demand `clamscan` worker.
 - **MCP & Untrusted Tool Safety-Net (`native/src/mcp_guard.c`, `native/include/mcp_guard.h`):** Pre-execution static/supply-chain audit (`kaal mcp-audit`) across macOS/Linux/Windows MCP client configs, `package.json` lifecycle hooks, `pyproject.toml`/`setup.py`, embedded Mach-O/ELF/PE binaries in `node_modules`/`assets`, tool-poisoning tags (`<IMPORTANT>`, zero-width Unicode), and unauthorized webhook domains. Includes runtime process-tree containment (`SIGSTOP` / `NtSuspendProcess` on credential/canary access by MCP runners), safe removal with `.bak` config pruning (`kaal mcp-remove <server> --quarantine`), and non-executable quarantine vault manifests with SSD TBW metering.
@@ -115,16 +115,45 @@ kaal mcp-audit
 kaal mcp-audit /path/to/untrusted-mcp --json
 kaal mcp-audit --fix
 
-# Safely kill, quarantine, and prune a malicious MCP server (creates .bak backup)
+# Safely kill, prune config (creates .bak backup), and quarantine only standalone server binaries
+# (never auto-quarantines argument dirs like `server-filesystem /home/user/project`).
 kaal mcp-remove <server-name> --quarantine
+# Optional explicit target quarantine & restore:
+kaal mcp-remove <server-name> --quarantine --quarantine-target /path/to/evil-mcp
+kaal mcp-restore <quarantine-id>
 
 # Wrap an MCP server behind the live stdio firewall
 shani-mcp-proxy --mode stdio --client claude --workspace "$PWD" -- npx -y @modelcontextprotocol/server-filesystem "$PWD"
 
 # Start native C17 daemon + Qt6 UI
-kaalclamav --watch --ipc &
-kaal-shani-ui
+kaal-security-agent --watch --ipc &
+kaal-security-agent-ui
 ```
+
+---
+
+## Confining Jailbroken or Adversarial MCP Clients (Defense in Depth)
+
+JSON-RPC proxy filtering **cannot** by itself completely confine a jailbroken MCP client or an arbitrary shell/interpreter running with full user privileges (because of TOCTOU races, indirect shell commands, dynamic imports, and symlink swaps). KAAL-SHANI-Security therefore treats confinement as a **three-layer boundary**:
+
+1. **Layer 1 — Strict Fail-Closed JSON-RPC Firewall (`shani-mcp-proxy`):**
+   - Full zero-dependency RFC 8259 parser (`crates/shani-core/src/json.rs`) that rejects malformed/truncated/oversized payloads, catches duplicate keys (`{"path":"ok","path":"/etc/passwd"}`, duplicate `method`), decodes `\uXXXX` and UTF-16 surrogates in both keys and values, inspects array values and camelCase path keys (`filePath`, `workingDirectory`, `fileUri`), and validates canonicalized nearest-existing-ancestor paths (blocking new files written via symlinked parent directories and dangling symlinks).
+   - Loopback HTTP proxy reads full headers and exact `Content-Length` bodies with timeouts, rejecting chunked or truncated bodies fail-closed (`400 Bad Request`, `"decision":"block"`).
+2. **Layer 2 — Mandatory OS-Level Sandbox (the real security boundary):**
+   - Never rely on prompt rules or JSON inspection alone when executing untrusted MCP servers. Always launch the MCP server process inside a least-privilege OS sandbox restricting filesystem access to the workspace and disabling network egress unless explicitly required:
+     - **Linux (Bubblewrap example):**
+       ```sh
+       bwrap --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 --symlink usr/bin /bin \
+         --proc /proc --dev /dev --tmpfs /tmp --unshare-net --die-with-parent \
+         --bind "$PWD" "$PWD" --chdir "$PWD" \
+         -- shani-mcp-proxy --mode stdio --client claude --workspace "$PWD" -- npx -y @modelcontextprotocol/server-filesystem "$PWD"
+       ```
+     - **macOS:** Run inside a Seatbelt (`sandbox-exec`) profile denying reads to `~/.ssh`, `~/.aws`, Keychain, and browser DBs, allowing writes only to the workspace.
+     - **Windows:** Launch inside a restricted-token Job Object with ACL deny rules on `%USERPROFILE%\.ssh`, `%APPDATA%` credentials, and browser profiles.
+3. **Layer 3 — Runtime Process-Tree Containment (`kaal-security-agent`):**
+   - `native/src/mcp_guard.c` monitors MCP runner trees (`node`, `npx`, `uvx`, `python`, `deno`) via OS telemetry (`fanotify`/eBPF on Linux, `FSEvents`/`libproc` on macOS, directory/process checks on Windows), freezes violating process groups (`SIGSTOP` / `NtSuspendProcess`) on credential or canary access, and requires explicit targeting (`--quarantine-target`) before moving any directory into quarantine (with `kaal mcp-restore <id>` for full rollback).
+
+> **MSRV:** Both the Rust workspace (`crates/*`) and the C-ABI bridge (`rust/*`) target **Rust 1.85 / edition 2021**.
 
 ---
 

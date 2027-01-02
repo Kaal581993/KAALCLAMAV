@@ -598,8 +598,14 @@ static void scan_fd(struct scan_walk *w, int fd, const char *path) {
 #endif
     if (classification == KC_SCAN_MATCH && !sc.matches)
         record_alert(&sc, signature ? signature : "Unnamed.ClamAV.Match");
-    if (w->yara && kaal_yara_scan_file(w->yara, path, c) > 0)
-        ++sc.matches;
+    if (w->yara) {
+        int yara_alerts = 0, yara_reviews = 0;
+        (void)kaal_yara_scan_file_ex(w->yara, path, c, &yara_alerts, &yara_reviews);
+        /* Only alert-severity YARA matches may trigger quarantine-on-match; review hits
+         * (e.g. `import pynput.keyboard`) remain advisory KC_REVIEW findings. */
+        if (yara_alerts > 0)
+            sc.matches += (unsigned)yara_alerts;
+    }
     if (sc.matches && c->cfg.quarantine_on_match && strncmp(path, "/proc/", 6) != 0) {
         kaal_quarantine_entry_t qe;
         char qerr[256];

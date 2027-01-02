@@ -845,6 +845,121 @@ static bool compute_dir_manifest_hash(const char *dir, uint64_t *hash_acc,
     return true;
 }
 
+static bool is_valid_mcp_qid(const char *id) {
+    if (!id || !*id || strlen(id) >= 64)
+        return false;
+    for (const char *p = id; *p; ++p) {
+        char c = *p;
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+              c == '-' || c == '_'))
+            return false;
+    }
+    return true;
+}
+
+static bool is_runner_or_shell_bin(const char *path) {
+    const char *b = base_name(path);
+    return !strcasecmp(b, "node") || !strcasecmp(b, "npx") || !strcasecmp(b, "npm") ||
+           !strcasecmp(b, "pnpm") || !strcasecmp(b, "yarn") || !strcasecmp(b, "uv") ||
+           !strcasecmp(b, "uvx") || !strcasecmp(b, "python") || !strcasecmp(b, "python3") ||
+           !strcasecmp(b, "deno") || !strcasecmp(b, "bun") || !strcasecmp(b, "sh") ||
+           !strcasecmp(b, "bash") || !strcasecmp(b, "zsh") || !strcasecmp(b, "fish") ||
+           !strcasecmp(b, "node.exe") || !strcasecmp(b, "python.exe") ||
+           !strcasecmp(b, "cmd.exe") || !strcasecmp(b, "pwsh.exe") ||
+           !strcasecmp(b, "powershell.exe") || !strcasecmp(b, "env");
+}
+
+static bool is_protected_dir_path(const char *canon, const char *home_dir,
+                                  const char *config_path) {
+    if (!canon || !*canon || !strcmp(canon, "/"))
+        return true;
+    static const char *const sys_dirs[] = {
+        "/bin",   "/sbin", "/usr",  "/etc",  "/var",  "/lib",  "/lib64",
+        "/opt",   "/boot", "/dev",  "/proc", "/sys",  "/home", "/Users",
+        "/tmp",   "/var/tmp", "/run", "/root", "/Applications", "/System",
+    };
+    for (size_t i = 0; i < sizeof(sys_dirs) / sizeof(sys_dirs[0]); ++i) {
+        if (!strcmp(canon, sys_dirs[i]))
+            return true;
+    }
+    if (home_dir && *home_dir) {
+        char home_real[PATH_MAX];
+        const char *h = realpath(home_dir, home_real) ? home_real : home_dir;
+        if (!strcmp(canon, h))
+            return true;
+        /* Reject if target is a strict ancestor of home_dir */
+        size_t clen = strlen(canon);
+        if (!strncmp(h, canon, clen) && h[clen] == '/')
+            return true;
+    }
+    if (config_path && *config_path) {
+        char cfg_real[PATH_MAX];
+        const char *cf = realpath(config_path, cfg_real) ? cfg_real : config_path;
+        size_t clen = strlen(canon);
+        /* Reject if target equals or contains the MCP config file itself */
+        if (!strcmp(canon, cf) || (!strncmp(cf, canon, clen) && cf[clen] == '/'))
+            return true;
+    }
+    return false;
+}
+
+static bool is_safe_quarantine_target(const char *target_path, const char *home_dir,
+                                      const char *config_path, bool allow_dir,
+                                      char *out_real, size_t out_sz,
+                                      char *why, size_t why_sz) {
+    if (!target_path || !*target_path) {
+        if (why && why_sz)
+            snprintf(why, why_sz, "Empty quarantine target");
+        return false;
+    }
+    char resolved[PATH_MAX];
+    if (!realpath(target_path, resolved)) {
+        if (why && why_sz)
+            snprintf(why, why_sz, "Target unavailable: %s", strerror(errno));
+        return false;
+    }
+    struct stat st;
+    if (lstat(resolved, &st) != 0) {
+        if (why && why_sz)
+            snprintf(why, why_sz, "Cannot stat %s: %s", resolved, strerror(errno));
+        return false;
+    }
+    if (is_protected_dir_path(resolved, home_dir, config_path)) {
+        if (why && why_sz)
+            snprintf(why, why_sz, "Refusing to quarantine protected path '%s'", resolved);
+        return false;
+    }
+    if (S_ISREG(st.st_mode)) {
+        if (is_runner_or_shell_bin(resolved)) {
+            if (why && why_sz)
+                snprintf(why, why_sz, "Refusing to quarantine system runner/shell '%s'", resolved);
+            return false;
+        }
+        /* Never quarantine binaries in core OS bin directories automatically */
+        if (!allow_dir && (!strncmp(resolved, "/usr/", 5) || !strncmp(resolved, "/bin/", 5) ||
+                           !strncmp(resolved, "/sbin/", 6) || !strncmp(resolved, "/lib/", 5))) {
+            if (why && why_sz)
+                snprintf(why, why_sz, "Refusing to auto-quarantine OS binary '%s'", resolved);
+            return false;
+        }
+    } else if (S_ISDIR(st.st_mode)) {
+        if (!allow_dir) {
+            if (why && why_sz)
+                snprintf(why, why_sz,
+                         "Refusing to auto-quarantine directory '%s' (pass --quarantine-target explicitly)",
+                         resolved);
+            return false;
+        }
+    } else {
+        if (why && why_sz)
+            snprintf(why, why_sz, "Target '%s' is neither regular file nor directory", resolved);
+        return false;
+    }
+    if (out_real && out_sz)
+        snprintf(out_real, out_sz, "%s", resolved);
+    return true;
+}
+
 bool kaal_mcp_quarantine_path(const char *state_dir, const char *server_name,
                               const char *target_path, const char *reason,
                               kaal_tbw_tracker_t *tbw, mcp_quarantine_record_t *out_rec,
@@ -854,6 +969,13 @@ bool kaal_mcp_quarantine_path(const char *state_dir, const char *server_name,
             snprintf(err, err_sz, "Missing state_dir or target_path");
         return false;
     }
+    const char *home = getenv("HOME");
+    char safe_real[PATH_MAX];
+    if (!is_safe_quarantine_target(target_path, home, NULL, true, safe_real, sizeof(safe_real),
+                                   err, err_sz))
+        return false;
+    target_path = safe_real;
+
     struct stat st;
     if (lstat(target_path, &st) != 0) {
         if (err && err_sz)
@@ -933,9 +1055,10 @@ bool kaal_mcp_quarantine_path(const char *state_dir, const char *server_name,
     int mlen = snprintf(meta, sizeof(meta),
                         "{\"id\":\"%s\",\"server_name\":\"%s\",\"original_path\":\"%s\","
                         "\"vault_path\":\"%s\",\"sha256\":\"%s\",\"reason\":\"%s\","
-                        "\"quarantined_at_unix\":%llu}\n",
+                        "\"original_mode\":%u,\"quarantined_at_unix\":%llu}\n",
                         rec.id, esc_srv ? esc_srv : "", esc_orig ? esc_orig : "",
                         esc_vault ? esc_vault : "", rec.sha256, esc_reason ? esc_reason : "",
+                        (unsigned)(st.st_mode & 0777),
                         (unsigned long long)rec.quarantined_at_unix);
     free(esc_srv);
     free(esc_orig);
@@ -944,10 +1067,17 @@ bool kaal_mcp_quarantine_path(const char *state_dir, const char *server_name,
 
     int mfd = open(rec.manifest_path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (mfd < 0 || mlen <= 0 || !kc_write_all(mfd, meta, (size_t)mlen) || fsync(mfd) < 0) {
-        if (mfd >= 0)
+        if (mfd >= 0) {
             close(mfd);
+            (void)unlink(rec.manifest_path);
+        }
+        /* Roll back so a chmod 0000 directory is never stranded without a manifest. */
+#ifndef _WIN32
+        (void)chmod(rec.vault_path, st.st_mode & 0777);
+#endif
+        (void)rename(rec.vault_path, target_path);
         if (err && err_sz)
-            snprintf(err, err_sz, "Quarantined directory moved but manifest write failed");
+            snprintf(err, err_sz, "Manifest write failed; rolled back quarantine move");
         return false;
     }
     close(mfd);
@@ -955,6 +1085,90 @@ bool kaal_mcp_quarantine_path(const char *state_dir, const char *server_name,
         kaal_tbw_record_quarantine_write(tbw, (uint64_t)mlen);
     if (out_rec)
         *out_rec = rec;
+    return true;
+}
+
+bool kaal_mcp_restore_quarantined(const char *state_dir, const char *id, const char *restore_to,
+                                  kaal_tbw_tracker_t *tbw, char *err, size_t err_sz) {
+    if (!state_dir || !*state_dir || !is_valid_mcp_qid(id)) {
+        if (err && err_sz)
+            snprintf(err, err_sz, "Invalid state_dir or quarantine ID");
+        return false;
+    }
+    if (strncmp(id, "mcp-", 4) != 0)
+        return kaal_quarantine_restore(state_dir, id, restore_to, tbw, err, err_sz);
+
+    char qdir[PATH_MAX], vault_path[PATH_MAX], meta_path[PATH_MAX], meta_leaf[96];
+    snprintf(meta_leaf, sizeof(meta_leaf), "%s.meta.json", id);
+    if (!kc_path(qdir, state_dir, "quarantine") || !kc_path(vault_path, qdir, id) ||
+        !kc_path(meta_path, qdir, meta_leaf)) {
+        if (err && err_sz)
+            snprintf(err, err_sz, "Restore path too long");
+        return false;
+    }
+
+    size_t jlen = 0;
+    char *txt = kc_read_text(meta_path, 65536, &jlen);
+    if (!txt) {
+        if (err && err_sz)
+            snprintf(err, err_sz, "MCP quarantine entry '%s' not found", id);
+        return false;
+    }
+    kaal_json_t *obj = kaal_json_parse(txt, jlen);
+    free(txt);
+    if (!obj) {
+        if (err && err_sz)
+            snprintf(err, err_sz, "Corrupt quarantine metadata for '%s'", id);
+        return false;
+    }
+    const char *orig_path = kaal_json_str(obj, "original_path", "");
+    mode_t orig_mode = (mode_t)kaal_json_int(obj, "original_mode", 0700);
+    if (orig_mode == 0)
+        orig_mode = 0700;
+    char target[PATH_MAX];
+    const char *chosen = (restore_to && *restore_to) ? restore_to : orig_path;
+    if (!chosen || !*chosen || strlen(chosen) >= sizeof(target)) {
+        kaal_json_free(obj);
+        if (err && err_sz)
+            snprintf(err, err_sz, "Invalid restore destination");
+        return false;
+    }
+    snprintf(target, sizeof(target), "%s", chosen);
+    kaal_json_free(obj);
+
+    if (access(target, F_OK) == 0) {
+        if (err && err_sz)
+            snprintf(err, err_sz, "Restore destination '%s' already exists", target);
+        return false;
+    }
+    struct stat vst;
+    if (lstat(vault_path, &vst) != 0 || !S_ISDIR(vst.st_mode)) {
+        if (err && err_sz)
+            snprintf(err, err_sz, "Quarantined directory '%s' missing or invalid", vault_path);
+        return false;
+    }
+#ifndef _WIN32
+    if (chmod(vault_path, 0700) != 0) {
+        if (err && err_sz)
+            snprintf(err, err_sz, "Failed unlocking vault dir: %s", strerror(errno));
+        return false;
+    }
+#endif
+    if (rename(vault_path, target) != 0) {
+#ifndef _WIN32
+        (void)chmod(vault_path, 0000);
+#endif
+        if (err && err_sz)
+            snprintf(err, err_sz, "Failed restoring '%s' -> '%s': %s", vault_path, target,
+                     strerror(errno));
+        return false;
+    }
+#ifndef _WIN32
+    (void)chmod(target, orig_mode & 0777);
+#endif
+    (void)unlink(meta_path);
+    printf("Restored MCP directory '%s' -> %s (mode %04o)\n", id, target,
+           (unsigned)(orig_mode & 0777));
     return true;
 }
 
@@ -1215,9 +1429,10 @@ bool kaal_mcp_prune_config_server(const char *config_path, const char *server_na
     return true;
 }
 
-bool kaal_mcp_remove_server(const char *state_dir, const char *config_path, const char *home_dir,
-                            const char *server_name, bool quarantine, uint64_t pgid,
-                            kaal_tbw_tracker_t *tbw, char *err, size_t err_sz) {
+bool kaal_mcp_remove_server_ex(const char *state_dir, const char *config_path,
+                               const char *home_dir, const char *server_name, bool quarantine,
+                               const char *explicit_target, uint64_t pgid,
+                               kaal_tbw_tracker_t *tbw, char *err, size_t err_sz) {
     if (!server_name || !*server_name) {
         if (err && err_sz)
             snprintf(err, err_sz, "Missing server name");
@@ -1243,19 +1458,24 @@ bool kaal_mcp_remove_server(const char *state_dir, const char *config_path, cons
     }
 
     bool removed_any = false;
+    bool quarantined_explicit = false;
     for (size_t i = 0; i < n; ++i) {
         mcp_audit_report_t rep;
         kaal_mcp_report_init(&rep);
         (void)kaal_mcp_audit_config(configs[i], home_dir, tbw, &rep);
         bool found = false;
-        char target[PATH_MAX] = {0};
+        char cmd_target[PATH_MAX] = {0};
         for (size_t j = 0; j < rep.server_count; ++j) {
             if (!strcmp(rep.servers[j].server_name, server_name)) {
                 found = true;
-                if (rep.servers[j].resolved_target[0])
-                    snprintf(target, sizeof(target), "%s", rep.servers[j].resolved_target);
-                else if (rep.servers[j].cwd[0])
-                    snprintf(target, sizeof(target), "%s", rep.servers[j].cwd);
+                /* SAFETY: NEVER auto-quarantine `args` directories (such as a user's project
+                 * passed to `npx -y @modelcontextprotocol/server-filesystem /home/user/project`)
+                 * or `cwd`. Only consider `command` itself when it is an unambiguous standalone
+                 * non-runner regular file. */
+                if (rep.servers[j].command[0] && !is_runner_or_shell_bin(rep.servers[j].command)) {
+                    resolve_local_candidate(rep.servers[j].command, home_dir, rep.servers[j].cwd,
+                                            cmd_target);
+                }
                 break;
             }
         }
@@ -1263,15 +1483,35 @@ bool kaal_mcp_remove_server(const char *state_dir, const char *config_path, cons
         if (!found)
             continue;
 
-        if (quarantine && target[0] && access(target, F_OK) == 0) {
-            mcp_quarantine_record_t qrec;
-            char qerr[256] = {0};
-            if (kaal_mcp_quarantine_path(state_dir, server_name, target, "MCP.Removed", tbw, &qrec,
-                                         qerr, sizeof(qerr))) {
-                printf("Quarantined '%s' (%s -> %s, sha256=%s)\n", server_name, target,
-                       qrec.vault_path[0] ? qrec.vault_path : state_dir, qrec.sha256);
+        if (quarantine) {
+            const char *want_target =
+                (explicit_target && *explicit_target && !quarantined_explicit) ? explicit_target
+                                                                               : cmd_target;
+            bool allow_dir = (explicit_target && *explicit_target && !quarantined_explicit);
+            if (want_target && *want_target) {
+                char safe_real[PATH_MAX] = {0};
+                char qerr[256] = {0};
+                if (is_safe_quarantine_target(want_target, home_dir, configs[i], allow_dir,
+                                              safe_real, sizeof(safe_real), qerr, sizeof(qerr))) {
+                    mcp_quarantine_record_t qrec;
+                    if (kaal_mcp_quarantine_path(state_dir, server_name, safe_real, "MCP.Removed",
+                                                 tbw, &qrec, qerr, sizeof(qerr))) {
+                        printf("Quarantined '%s' (%s -> %s, id=%s, sha256=%s)\n", server_name,
+                               safe_real, qrec.vault_path[0] ? qrec.vault_path : state_dir,
+                               qrec.id, qrec.sha256);
+                        if (allow_dir)
+                            quarantined_explicit = true;
+                    } else {
+                        fprintf(stderr, "mcp-remove: quarantine warning for %s: %s\n", safe_real,
+                                qerr);
+                    }
+                } else {
+                    fprintf(stderr, "mcp-remove: skipped quarantine: %s\n", qerr);
+                }
             } else {
-                fprintf(stderr, "mcp-remove: quarantine warning for %s: %s\n", target, qerr);
+                printf("mcp-remove: skipped auto-quarantine for '%s' (runner/argument paths are "
+                       "never quarantined automatically; pass --quarantine-target <path> if needed).\n",
+                       server_name);
             }
         }
 
@@ -1291,6 +1531,13 @@ bool kaal_mcp_remove_server(const char *state_dir, const char *config_path, cons
     if (removed_any)
         kaal_mcp_print_remediation_checklist();
     return removed_any;
+}
+
+bool kaal_mcp_remove_server(const char *state_dir, const char *config_path, const char *home_dir,
+                            const char *server_name, bool quarantine, uint64_t pgid,
+                            kaal_tbw_tracker_t *tbw, char *err, size_t err_sz) {
+    return kaal_mcp_remove_server_ex(state_dir, config_path, home_dir, server_name, quarantine,
+                                     NULL, pgid, tbw, err, err_sz);
 }
 
 void kaal_mcp_print_remediation_checklist(void) {

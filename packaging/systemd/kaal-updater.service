@@ -1,0 +1,11 @@
+[Unit]
+Description=KAAL-SHANI-Security Signed Threat Feed & Signature Updater
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/kaal-updater --state-dir /var/lib/kaalclam
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/kaalclam

@@ -15,8 +15,8 @@
           pkgs = nixpkgs.legacyPackages.${system};
         in {
           default = pkgs.stdenv.mkDerivation {
-            pname = "kaalclamav";
-            version = "2.0.0";
+            pname = "kaal-security-agent";
+            version = "2.2.0";
             src = self;
 
             nativeBuildInputs = [ pkgs.cmake pkgs.ninja pkgs.pkg-config ];
@@ -31,16 +31,18 @@
             ];
 
             cmakeFlags = [
+              "-S" "native"
               "-DENABLE_CLAMAV=OFF"
               "-DKAAL_ENABLE_UI=OFF"
+              "-DKAAL_ENABLE_RUST=OFF"
             ];
 
             meta = with pkgs.lib; {
               description = "Lightweight C17 behavioral antivirus, ransomware canary guard, and SSD TBW-aware security suite";
-              homepage = "https://kaal581993.github.io/KAALCLAMAV/";
+              homepage = "https://github.com/Kaal581993/KAAL_SHANI_Security_Agent";
               license = licenses.gpl2Plus;
               platforms = platforms.unix;
-              mainProgram = "kaalclamav";
+              mainProgram = "kaal-security-agent";
             };
           };
         });

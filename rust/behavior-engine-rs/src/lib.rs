@@ -23,7 +23,7 @@ mod __rust_anything_c_abi {
 /// `bool kaal_behavior_is_supply_chain_lolbin(const char *parent_comm, const char *cmdline)` (`src/rules/behavior_engine.c:146`).
 #[cfg(not(feature = "shadow"))]
 // SAFETY: exported under the C name it replaces: link it instead of the original object.
-#[unsafe(no_mangle)]
+#[no_mangle]
 pub extern "C" fn kaal_behavior_is_supply_chain_lolbin(
     parent_comm: *const c_char,
     cmdline: *const c_char,
@@ -36,7 +36,7 @@ pub extern "C" fn kaal_behavior_is_supply_chain_lolbin(
 
 /// `kaal_behavior_is_supply_chain_lolbin` as `rust_anything_kaal_behavior_is_supply_chain_lolbin`, for shadow builds beside the original.
 // SAFETY: a name no C code defines.
-#[unsafe(no_mangle)]
+#[no_mangle]
 pub extern "C" fn rust_anything_kaal_behavior_is_supply_chain_lolbin(
     parent_comm: *const c_char,
     cmdline: *const c_char,

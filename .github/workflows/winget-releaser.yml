@@ -5,7 +5,7 @@ name: Publish to WinGet
 #
 # Prerequisites (one-time setup):
 # 1. Initial manual PR for Kaal581993.KAAL-SHANI-Security must be merged in microsoft/winget-pkgs.
-# 2. Add a GitHub repository secret named WINGET_TOKEN (classic PAT with `public_repo` scope).
+# 2. Add a GitHub repository secret named WINGET_TOKEN (fine-grained PAT targeting your fork `Kaal581993/winget-pkgs` with contents/pull_requests read-write, or classic PAT with `public_repo` scope).
 # 3. Ensure the release includes `kaal-shani-v<version>-x86_64-pc-windows-msvc.zip`.
 
 on:
@@ -37,7 +37,7 @@ jobs:
 
       - name: Submit update to microsoft/winget-pkgs
         if: steps.check_token.outputs.configured == 'true'
-        uses: vedantmgoyal9/winget-releaser@main
+        uses: vedantmgoyal9/winget-releaser@b7370d4d152efdce803a26cc6ca9eee58cb2ad54 # pinned commit SHA
         with:
           identifier: Kaal581993.KAAL-SHANI-Security
           installers-regex: 'kaal-shani-.*-x86_64-pc-windows-msvc\.zip$'

@@ -25,7 +25,7 @@ mod __rust_anything_c_abi {
 /// `double kaal_shannon_entropy(const uint8_t *buf, size_t len)` (`src/rules/ransomware_guard.c:42`).
 #[cfg(not(feature = "shadow"))]
 // SAFETY: exported under the C name it replaces: link it instead of the original object.
-#[unsafe(no_mangle)]
+#[no_mangle]
 pub extern "C" fn kaal_shannon_entropy(buf: *const u8, len: usize) -> f64 {
     port::kaal_shannon_entropy(crate::__rust_anything_c_abi::bytes(
         buf.cast::<u8>(),
@@ -35,7 +35,7 @@ pub extern "C" fn kaal_shannon_entropy(buf: *const u8, len: usize) -> f64 {
 
 /// `kaal_shannon_entropy` as `rust_anything_kaal_shannon_entropy`, for shadow builds beside the original.
 // SAFETY: a name no C code defines.
-#[unsafe(no_mangle)]
+#[no_mangle]
 pub extern "C" fn rust_anything_kaal_shannon_entropy(buf: *const u8, len: usize) -> f64 {
     port::kaal_shannon_entropy(crate::__rust_anything_c_abi::bytes(
         buf.cast::<u8>(),

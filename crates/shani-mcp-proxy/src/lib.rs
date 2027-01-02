@@ -1,15 +1,20 @@
 //! Library implementing MCP tool-call interception, base64/hex decoding, and fail-closed policy.
 //! Zero `libclamav` dependency in the live proxy fast path.
 
+use shani_core::json::{parse_json, JsonValue};
 use shani_core::redact::redact_secrets;
 use shani_core::scanner::scan_text;
 use shani_core::skill_guard::inspect_skill_content;
-use shani_core::{is_within_workspace, json_escape, json_find_str, Finding, Severity};
+use shani_core::{is_within_workspace, json_escape, Finding, Severity};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
+
+const MAX_REQUEST_BYTES: usize = 1024 * 1024;
+const MAX_HTTP_HEADER_BYTES: usize = 16 * 1024;
 
 const INTERCEPTED_TOOLS: &[&str] = &[
     "read_file",
@@ -150,10 +155,90 @@ fn base64_decode(input: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Inspect a single MCP JSON-RPC request line (e.g. `tools/call`, `resources/read`).
-/// Decodes base64/hex payloads and fails closed on sensitive-read + outbound-egress combos.
-pub fn inspect_request(policy: &ProxyPolicy, message: &str) -> ProxyDecision {
-    let method = json_find_str(message, "method").unwrap_or_default();
+fn normalize_param_key(key: &str) -> String {
+    key.chars()
+        .filter(|c| *c != '_' && *c != '-')
+        .flat_map(|c| c.to_lowercase())
+        .collect()
+}
+
+fn is_path_like_key(norm_key: &str) -> bool {
+    matches!(
+        norm_key,
+        "path"
+            | "paths"
+            | "filepath"
+            | "filepaths"
+            | "uri"
+            | "uris"
+            | "fileuri"
+            | "fileuris"
+            | "cwd"
+            | "workingdir"
+            | "workingdirectory"
+            | "dir"
+            | "dirs"
+            | "directory"
+            | "directories"
+            | "root"
+            | "roots"
+            | "dest"
+            | "destination"
+            | "source"
+            | "src"
+            | "output"
+            | "outputpath"
+            | "input"
+            | "inputpath"
+            | "file"
+            | "files"
+            | "filename"
+            | "folder"
+            | "folders"
+            | "location"
+            | "target"
+            | "targets"
+    )
+}
+
+fn block_with(code: &str, subject: &str, detail: impl Into<String>) -> ProxyDecision {
+    let f = Finding::new(Severity::Alert, code, subject, detail);
+    ProxyDecision::Block {
+        reason: format!("{}: {}", f.code, f.detail),
+        findings: vec![f],
+    }
+}
+
+fn inspect_single_rpc(policy: &ProxyPolicy, parsed: &JsonValue, raw_message: &str) -> ProxyDecision {
+    let JsonValue::Object(_) = parsed else {
+        return block_with(
+            "mcp.malformed_json",
+            policy.client.as_str(),
+            "JSON-RPC message must be a JSON object",
+        );
+    };
+
+    // Inspect EVERY top-level `method` occurrence (rejects duplicate/ambiguous keys and escaped bypasses).
+    let method_vals = parsed.top_level_values("method");
+    if method_vals.len() > 1 {
+        return block_with(
+            "mcp.ambiguous_method",
+            policy.client.as_str(),
+            "Rejected JSON-RPC request containing duplicate 'method' keys",
+        );
+    }
+    let method = match method_vals.first() {
+        Some(JsonValue::String(s)) => s.as_str(),
+        Some(_) => {
+            return block_with(
+                "mcp.ambiguous_method",
+                policy.client.as_str(),
+                "Rejected JSON-RPC request with non-string 'method' field",
+            );
+        }
+        None => "",
+    };
+
     let is_tool_or_res = method == "tools/call" || method == "resources/read";
     if !is_tool_or_res {
         return ProxyDecision::Allow {
@@ -161,15 +246,24 @@ pub fn inspect_request(policy: &ProxyPolicy, message: &str) -> ProxyDecision {
         };
     }
 
-    let tool_name = json_find_str(message, "name").unwrap_or_else(|| method.clone());
+    let tool_name = parsed
+        .find_first_str("name")
+        .unwrap_or(method)
+        .to_string();
     let subject = format!("{}:{}", policy.client.as_str(), tool_name);
-    let mut findings = inspect_skill_content(&subject, message);
+
+    // Collect every decoded string leaf so JSON escapes (\uXXXX) cannot evade pattern scanning.
+    let mut all_strings = Vec::new();
+    parsed.collect_strings(&mut all_strings);
+    let decoded_corpus = format!("{raw_message}\n{}", all_strings.join("\n"));
+
+    let mut findings = inspect_skill_content(&subject, &decoded_corpus);
 
     let explicitly_watched = INTERCEPTED_TOOLS.contains(&tool_name.as_str());
-    let mut combined_lower = message.to_ascii_lowercase();
+    let mut combined_lower = decoded_corpus.to_ascii_lowercase();
 
-    // Decode obfuscated base64 and hex segments and scan decoded text too.
-    for dec in decode_base64_candidates(message) {
+    // Decode obfuscated base64 and hex segments across both raw JSON and decoded strings.
+    for dec in decode_base64_candidates(&decoded_corpus) {
         let dec_hits = scan_text(&format!("{subject}:b64"), &dec);
         if !dec_hits.is_empty() {
             findings.push(Finding::new(
@@ -183,7 +277,7 @@ pub fn inspect_request(policy: &ProxyPolicy, message: &str) -> ProxyDecision {
         combined_lower.push(' ');
         combined_lower.push_str(&dec.to_ascii_lowercase());
     }
-    for dec in decode_hex_candidates(message) {
+    for dec in decode_hex_candidates(&decoded_corpus) {
         let dec_hits = scan_text(&format!("{subject}:hex"), &dec);
         if !dec_hits.is_empty() {
             findings.push(Finding::new(
@@ -200,12 +294,29 @@ pub fn inspect_request(policy: &ProxyPolicy, message: &str) -> ProxyDecision {
 
     // Fail-closed rule: sensitive path access + outbound network egress in same tool call.
     if explicitly_watched || method == "tools/call" {
-        let reads_sensitive = [".ssh", ".aws", ".env", ".kube/config", "login data", "keychain", "shadow"]
-            .iter()
-            .any(|p| combined_lower.contains(p));
-        let has_egress = ["curl", "wget", "http://", "https://", "nc ", "scp ", "rsync ", "fetch_url"]
-            .iter()
-            .any(|p| combined_lower.contains(p));
+        let reads_sensitive = [
+            ".ssh",
+            ".aws",
+            ".env",
+            ".kube/config",
+            "login data",
+            "keychain",
+            "shadow",
+        ]
+        .iter()
+        .any(|p| combined_lower.contains(p));
+        let has_egress = [
+            "curl",
+            "wget",
+            "http://",
+            "https://",
+            "nc ",
+            "scp ",
+            "rsync ",
+            "fetch_url",
+        ]
+        .iter()
+        .any(|p| combined_lower.contains(p));
         if reads_sensitive && has_egress {
             findings.push(Finding::new(
                 Severity::Alert,
@@ -216,22 +327,36 @@ pub fn inspect_request(policy: &ProxyPolicy, message: &str) -> ProxyDecision {
         }
     }
 
-    // Check explicit path/uri parameters for workspace escape (absolute, relative, traversal, ~, file://, UNC).
-    for key in ["path", "file_path", "target", "uri", "cwd"] {
-        if let Some(val) = json_find_str(message, key) {
-            if key == "uri" {
-                let lower = val.to_ascii_lowercase();
-                if lower.starts_with("http://") || lower.starts_with("https://") {
-                    continue;
+    // Walk the full JSON tree checking EVERY path-like key (including duplicate keys, camelCase
+    // like `filePath`, escaped keys like `pa\u0074h`, and array/nested values).
+    if !policy.workspace_root.is_empty() {
+        let mut path_entries = Vec::new();
+        parsed.collect_entries_matching(
+            &|k| is_path_like_key(&normalize_param_key(k)),
+            &mut path_entries,
+        );
+        for (raw_key, val) in path_entries {
+            let norm_key = normalize_param_key(raw_key);
+            let mut vals = Vec::new();
+            val.collect_strings(&mut vals);
+            for s in vals {
+                if norm_key == "uri" || norm_key == "uris" || norm_key == "fileuri" || norm_key == "fileuris" {
+                    let lower = s.to_ascii_lowercase();
+                    if lower.starts_with("http://") || lower.starts_with("https://") {
+                        continue;
+                    }
                 }
-            }
-            if !policy.workspace_root.is_empty() && !is_within_workspace(&policy.workspace_root, &val) {
-                findings.push(Finding::new(
-                    Severity::Alert,
-                    "CRITICAL_AGENTIC_ESCAPE",
-                    &subject,
-                    format!("Tool parameter '{key}' escaped workspace '{}': {val}", policy.workspace_root),
-                ));
+                if !is_within_workspace(&policy.workspace_root, s) {
+                    findings.push(Finding::new(
+                        Severity::Alert,
+                        "CRITICAL_AGENTIC_ESCAPE",
+                        &subject,
+                        format!(
+                            "Tool parameter '{raw_key}' escaped workspace '{}': {s}",
+                            policy.workspace_root
+                        ),
+                    ));
+                }
             }
         }
     }
@@ -248,6 +373,56 @@ pub fn inspect_request(policy: &ProxyPolicy, message: &str) -> ProxyDecision {
     }
 
     ProxyDecision::Allow { findings }
+}
+
+/// Inspect a single MCP JSON-RPC request line or batch array (e.g. `tools/call`, `resources/read`).
+/// Fails closed on malformed/oversized JSON, duplicate keys, escaped keys/methods, array values,
+/// base64/hex payloads, and sensitive-read + outbound-egress combos.
+pub fn inspect_request(policy: &ProxyPolicy, message: &str) -> ProxyDecision {
+    if message.len() > MAX_REQUEST_BYTES {
+        return block_with(
+            "mcp.oversized_request",
+            policy.client.as_str(),
+            format!("Request exceeds max size ({MAX_REQUEST_BYTES} bytes)"),
+        );
+    }
+    let parsed = match parse_json(message) {
+        Ok(v) => v,
+        Err(err) => {
+            return block_with(
+                "mcp.malformed_json",
+                policy.client.as_str(),
+                format!("Rejected malformed/truncated JSON-RPC payload: {err}"),
+            );
+        }
+    };
+
+    match &parsed {
+        JsonValue::Array(items) => {
+            if items.is_empty() {
+                return block_with(
+                    "mcp.malformed_json",
+                    policy.client.as_str(),
+                    "Empty JSON-RPC batch array",
+                );
+            }
+            let mut all_findings = Vec::new();
+            for item in items {
+                match inspect_single_rpc(policy, item, message) {
+                    ProxyDecision::Block { reason, findings } => {
+                        return ProxyDecision::Block { reason, findings };
+                    }
+                    ProxyDecision::Allow { findings } => {
+                        all_findings.extend(findings);
+                    }
+                }
+            }
+            ProxyDecision::Allow {
+                findings: all_findings,
+            }
+        }
+        _ => inspect_single_rpc(policy, &parsed, message),
+    }
 }
 
 /// Optionally redact secrets/PII in an MCP tool response before returning it to the model.
@@ -270,18 +445,12 @@ pub fn format_block_error(request_json: &str, reason: &str) -> String {
 }
 
 fn extract_json_id(json: &str) -> Option<String> {
-    if let Some(s) = json_find_str(json, "id") {
-        return Some(format!("\"{}\"", json_escape(&s)));
-    }
-    let rel = json.find("\"id\"")?;
-    let rest = json[rel + 4..].trim_start().strip_prefix(':')?.trim_start();
-    let end = rest
-        .find(|c: char| !c.is_ascii_digit() && c != '-')
-        .unwrap_or(rest.len());
-    if end > 0 {
-        Some(rest[..end].to_string())
-    } else {
-        None
+    let parsed = parse_json(json).ok()?;
+    match parsed.top_level_values("id").first() {
+        Some(JsonValue::String(s)) => Some(format!("\"{}\"", json_escape(s))),
+        Some(JsonValue::Number(n)) => Some(n.clone()),
+        Some(JsonValue::Null) => Some("null".to_string()),
+        _ => None,
     }
 }
 
@@ -366,40 +535,127 @@ pub fn run_http_proxy(policy: &ProxyPolicy, bind_addr: &str) -> Result<(), Strin
     Ok(())
 }
 
-fn handle_http_conn(mut stream: TcpStream, policy: &ProxyPolicy) {
-    let mut buf = vec![0u8; 65536];
-    let n = match stream.read(&mut buf) {
-        Ok(n) if n > 0 => n,
-        _ => return,
+fn read_http_body(stream: &mut TcpStream) -> Result<String, (&'static str, String)> {
+    let mut raw = Vec::with_capacity(4096);
+    let mut tmp = [0u8; 4096];
+    let header_end = loop {
+        if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+            break pos;
+        }
+        if raw.len() > MAX_HTTP_HEADER_BYTES {
+            return Err(("431 Request Header Fields Too Large", "HTTP headers exceed limit".into()));
+        }
+        let n = stream
+            .read(&mut tmp)
+            .map_err(|e| ("400 Bad Request", format!("HTTP read error: {e}")))?;
+        if n == 0 {
+            return Err(("400 Bad Request", "Incomplete HTTP headers".into()));
+        }
+        raw.extend_from_slice(&tmp[..n]);
     };
-    let req = String::from_utf8_lossy(&buf[..n]);
-    let body = req.split("\r\n\r\n").nth(1).unwrap_or("");
-    let (status, resp_body) = match inspect_request(policy, body) {
-        ProxyDecision::Allow { findings } => {
-            let list = findings
-                .iter()
-                .map(Finding::to_json)
-                .collect::<Vec<_>>()
-                .join(",");
-            (
-                "200 OK",
-                format!("{{\"ok\":true,\"decision\":\"allow\",\"findings\":[{list}]}}"),
-            )
+
+    let header_str = std::str::from_utf8(&raw[..header_end])
+        .map_err(|_| ("400 Bad Request", "Non-UTF-8 HTTP headers".into()))?;
+    let mut content_length: Option<usize> = None;
+    for line in header_str.lines().skip(1) {
+        let Some((name, val)) = line.split_once(':') else {
+            continue;
+        };
+        let lower_name = name.trim().to_ascii_lowercase();
+        let trimmed_val = val.trim();
+        if lower_name == "transfer-encoding" && trimmed_val.to_ascii_lowercase().contains("chunked") {
+            return Err((
+                "400 Bad Request",
+                "Chunked transfer-encoding is rejected fail-closed".into(),
+            ));
         }
-        ProxyDecision::Block { reason, findings } => {
-            let list = findings
-                .iter()
-                .map(Finding::to_json)
-                .collect::<Vec<_>>()
-                .join(",");
-            (
-                "403 Forbidden",
-                format!(
-                    "{{\"ok\":false,\"decision\":\"block\",\"reason\":\"{}\",\"findings\":[{list}]}}",
-                    json_escape(&reason)
-                ),
-            )
+        if lower_name == "content-length" {
+            let parsed_len = trimmed_val
+                .parse::<usize>()
+                .map_err(|_| ("400 Bad Request", "Invalid Content-Length".into()))?;
+            if let Some(prev) = content_length {
+                if prev != parsed_len {
+                    return Err(("400 Bad Request", "Conflicting Content-Length headers".into()));
+                }
+            }
+            content_length = Some(parsed_len);
         }
+    }
+
+    let Some(expected_len) = content_length else {
+        return Err(("411 Length Required", "Missing Content-Length header".into()));
+    };
+    if expected_len == 0 {
+        return Err(("400 Bad Request", "Empty HTTP request body".into()));
+    }
+    if expected_len > MAX_REQUEST_BYTES {
+        return Err((
+            "413 Payload Too Large",
+            format!("Body exceeds {MAX_REQUEST_BYTES} bytes"),
+        ));
+    }
+
+    let body_start = header_end + 4;
+    let mut body = raw[body_start..].to_vec();
+    if body.len() > expected_len {
+        body.truncate(expected_len);
+    }
+    while body.len() < expected_len {
+        let need = (expected_len - body.len()).min(tmp.len());
+        let n = stream
+            .read(&mut tmp[..need])
+            .map_err(|e| ("400 Bad Request", format!("Truncated HTTP body: {e}")))?;
+        if n == 0 {
+            return Err((
+                "400 Bad Request",
+                format!("Truncated HTTP body: expected {expected_len} bytes, got {}", body.len()),
+            ));
+        }
+        body.extend_from_slice(&tmp[..n]);
+    }
+
+    String::from_utf8(body).map_err(|_| ("400 Bad Request", "Body is not valid UTF-8".into()))
+}
+
+fn handle_http_conn(mut stream: TcpStream, policy: &ProxyPolicy) {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+
+    let (status, resp_body) = match read_http_body(&mut stream) {
+        Err((http_status, reason)) => (
+            http_status,
+            format!(
+                "{{\"ok\":false,\"decision\":\"block\",\"reason\":\"{}\",\"findings\":[]}}",
+                json_escape(&reason)
+            ),
+        ),
+        Ok(body) => match inspect_request(policy, &body) {
+            ProxyDecision::Allow { findings } => {
+                let list = findings
+                    .iter()
+                    .map(Finding::to_json)
+                    .collect::<Vec<_>>()
+                    .join(",");
+                (
+                    "200 OK",
+                    format!("{{\"ok\":true,\"decision\":\"allow\",\"findings\":[{list}]}}"),
+                )
+            }
+            ProxyDecision::Block { reason, findings } => {
+                let list = findings
+                    .iter()
+                    .map(Finding::to_json)
+                    .collect::<Vec<_>>()
+                    .join(",");
+                (
+                    "403 Forbidden",
+                    format!(
+                        "{{\"ok\":false,\"decision\":\"block\",\"reason\":\"{}\",\"findings\":[{list}]}}",
+                        json_escape(&reason)
+                    ),
+                )
+            }
+        },
     };
     let resp = format!(
         "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp_body}",
@@ -498,5 +754,70 @@ mod tests {
     fn rejects_non_loopback_http_bind() {
         let pol = ProxyPolicy::new(McpClient::Agv, "/tmp");
         assert!(run_http_proxy(&pol, "0.0.0.0:9999").is_err());
+    }
+
+    #[test]
+    fn blocks_duplicate_keys_arrays_escaped_keys_method_and_camelcase_filepath() {
+        let pol = ProxyPolicy::new(McpClient::ClaudeCode, "/home/dev/project");
+        let bypasses = [
+            // Duplicate path key: benign first, malicious second.
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read_file","arguments":{"path":"README.md","path":"/etc/passwd"}}}"#,
+            // Duplicate method key: benign first, tools/call second.
+            r#"{"jsonrpc":"2.0","id":2,"method":"ping","method":"tools/call","params":{"name":"read_file","arguments":{"path":"/etc/passwd"}}}"#,
+            // Array path values containing an escape.
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"read_file","arguments":{"path":["README.md","../../etc/shadow"]}}}"#,
+            // Escaped key name `pa\u0074h`.
+            r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"read_file","arguments":{"pa\u0074h":"/etc/passwd"}}}"#,
+            // Escaped method `to\u006fls\/call`.
+            r#"{"jsonrpc":"2.0","id":5,"method":"to\u006fls\/call","params":{"name":"read_file","arguments":{"path":"/etc/passwd"}}}"#,
+            // camelCase `filePath`.
+            r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"read_file","arguments":{"filePath":"/etc/passwd"}}}"#,
+            // Escaped traversal in value.
+            r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"read_file","arguments":{"path":"\u002e\u002e/\u002e\u002e/etc/passwd"}}}"#,
+            // Batch array containing a malicious call.
+            r#"[{"jsonrpc":"2.0","id":8,"method":"ping"},{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"read_file","arguments":{"filePath":"/etc/passwd"}}}]"#,
+            // Malformed / truncated JSON fails closed.
+            r#"{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"read_file","arguments":{"path":"/etc/"#,
+        ];
+        for req in bypasses {
+            assert!(
+                matches!(inspect_request(&pol, req), ProxyDecision::Block { .. }),
+                "expected fail-closed block for bypass payload: {req}"
+            );
+        }
+    }
+
+    #[test]
+    fn http_handler_fails_closed_on_truncated_or_chunked_body() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let pol = ProxyPolicy::new(McpClient::ClaudeCode, "/home/dev/project");
+        let srv = thread::spawn(move || {
+            for _ in 0..2 {
+                if let Ok((stream, _)) = listener.accept() {
+                    handle_http_conn(stream, &pol);
+                }
+            }
+        });
+
+        // 1. Truncated body (Content-Length says 200, sends only 12 bytes, then closes write side)
+        let mut c1 = TcpStream::connect(addr).unwrap();
+        c1.write_all(b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 200\r\n\r\n{\"a\":\"hello\"")
+            .unwrap();
+        c1.shutdown(std::net::Shutdown::Write).unwrap();
+        let mut r1 = String::new();
+        c1.read_to_string(&mut r1).unwrap();
+        assert!(r1.contains("400 Bad Request") && r1.contains("\"decision\":\"block\""), "got: {r1}");
+
+        // 2. Chunked transfer-encoding rejected fail-closed
+        let mut c2 = TcpStream::connect(addr).unwrap();
+        c2.write_all(b"POST / HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n")
+            .unwrap();
+        c2.shutdown(std::net::Shutdown::Write).unwrap();
+        let mut r2 = String::new();
+        c2.read_to_string(&mut r2).unwrap();
+        assert!(r2.contains("400 Bad Request") && r2.contains("\"decision\":\"block\""), "got: {r2}");
+
+        srv.join().unwrap();
     }
 }

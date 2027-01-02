@@ -175,7 +175,8 @@ static void emitv(struct kc_context *c, enum kc_level level, const char *code, c
         (void)dprintf(STDOUT_FILENO, "[%s] %s | %s | %s\n", names[level], a, b, d);
     }
     if (c->emit_hook)
-        c->emit_hook(level, a, b, d, c->emit_hook_ctx);
+        c->emit_hook(level, code ? code : "", subject ? subject : "", details,
+                     c->emit_hook_ctx);
     free(a);
     free(b);
     free(d);

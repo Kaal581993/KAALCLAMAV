@@ -12,6 +12,7 @@
 #include <fcntl.h>
 #include <getopt.h>
 #include <pwd.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -104,7 +105,8 @@ static void usage(FILE *out) {
         "  --firewall-backend NAME nftables | iptables | pf | netsh (default: host OS)\n\n"
         "MCP & Untrusted Tool Safety-Net:\n"
         "  mcp-audit [PATH|CONFIG] [--fix] [--json] [--state-dir DIR]\n"
-        "  mcp-remove <SERVER> [--config PATH] [--quarantine] [--pgid PID] [--state-dir DIR]\n"
+        "  mcp-remove <SERVER> [--config PATH] [--quarantine] [--quarantine-target PATH] [--pgid PID] [--state-dir DIR]\n"
+        "  mcp-restore <ID> [--to PATH] [--state-dir DIR]\n"
         "  --firewall-block-ip IP  Add IP/CIDR egress/ingress block rule (repeatable)\n"
         "  --firewall-isolate-uid UID  Drop outbound traffic from UID (repeatable)\n"
         "  --firewall-apply        Apply atomic nftables ruleset (requires root/CAP_NET_ADMIN)\n"
@@ -773,6 +775,44 @@ static char *read_report_tail_escaped(const char *path, size_t max_bytes) {
     return esc ? esc : strdup("");
 }
 
+/* Bounded checked append helper preventing snprintf return-value underflow / OOB writes. */
+static bool sb_appendf(char **buf, size_t *cap, size_t *pos, const char *fmt, ...) {
+    if (!buf || !cap || !pos || !fmt)
+        return false;
+    va_list ap;
+    va_start(ap, fmt);
+    int need = vsnprintf(NULL, 0, fmt, ap);
+    va_end(ap);
+    if (need < 0)
+        return false;
+    size_t add = (size_t)need;
+    if (add > (size_t)-1 - *pos - 1)
+        return false;
+    size_t req = *pos + add + 1;
+    if (req > *cap) {
+        size_t ncap = *cap ? *cap : 4096;
+        while (ncap < req) {
+            if (ncap > ((size_t)-1) / 2) {
+                ncap = req;
+                break;
+            }
+            ncap *= 2;
+        }
+        char *nbuf = realloc(*buf, ncap);
+        if (!nbuf)
+            return false;
+        *buf = nbuf;
+        *cap = ncap;
+    }
+    va_start(ap, fmt);
+    int wrote = vsnprintf(*buf + *pos, *cap - *pos, fmt, ap);
+    va_end(ap);
+    if (wrote < 0 || (size_t)wrote >= *cap - *pos)
+        return false;
+    *pos += (size_t)wrote;
+    return true;
+}
+
 static char *build_diagnostic_bundle_json(struct daemon_ipc_state *st, int64_t id,
                                           bool include_id) {
     kaal_tbw_snapshot_t tbw;
@@ -787,7 +827,8 @@ static char *build_diagnostic_bundle_json(struct daemon_ipc_state *st, int64_t i
     char *esc_fc = kc_json_escape(has_fc ? fc_path : "");
     char *esc_tail = read_report_tail_escaped(st->ctx->cfg.report, 32 * 1024);
 
-    size_t cap = 8192 + st->alert_count * 1200 + (esc_tail ? strlen(esc_tail) : 0);
+    size_t cap = 4096;
+    size_t pos = 0;
     char *buf = malloc(cap);
     if (!buf) {
         free(esc_hook);
@@ -799,62 +840,64 @@ static char *build_diagnostic_bundle_json(struct daemon_ipc_state *st, int64_t i
         free(esc_tail);
         return NULL;
     }
+    buf[0] = '\0';
 
-    size_t pos = 0;
-    if (include_id) {
-        pos += (size_t)snprintf(buf + pos, cap - pos,
-                                "{\"id\":%lld,\"ok\":true,\"bundle\":{", (long long)id);
-    } else {
-        pos += (size_t)snprintf(buf + pos, cap - pos, "{");
+    bool ok = true;
+    if (include_id)
+        ok = sb_appendf(&buf, &cap, &pos, "{\"id\":%lld,\"ok\":true,\"bundle\":{", (long long)id);
+    else
+        ok = sb_appendf(&buf, &cap, &pos, "{");
+
+    if (ok) {
+        ok = sb_appendf(
+            &buf, &cap, &pos,
+            "\"generated_unix\":%llu,\"version\":\"%s\",\"yara_backend\":\"%s\","
+            "\"hooks\":\"%s\",\"privileged\":%s,\"fanotify\":%s,\"ebpf\":%s,"
+            "\"freshclam_found\":%s,\"freshclam_path\":\"%s\","
+            "\"custom_feed_configured\":%s,\"quarantine_on_match\":%s,"
+            "\"last_update_unix\":%llu,\"last_update_status\":\"%s\","
+            "\"report_path\":\"%s\","
+            "\"counters\":{\"files\":%llu,\"malware\":%llu,\"review\":%llu,"
+            "\"gaps\":%llu,\"limits\":%llu,\"quarantined\":%llu},"
+            "\"tbw\":{\"drive_label\":\"%s\",\"device_name\":\"%s\","
+            "\"read_bytes\":%llu,\"write_bytes\":%llu,\"estimated_nand_bytes\":%llu,"
+            "\"tbw_consumed\":%.12f,\"rated_tbw_pct\":%.9f},\"alerts\":[",
+            (unsigned long long)time(NULL), KC_VERSION, kaal_yara_backend_name(),
+            esc_hook ? esc_hook : "", st->plat_caps.privileged ? "true" : "false",
+            st->plat_caps.fanotify_active ? "true" : "false",
+            st->plat_caps.ebpf_active ? "true" : "false", has_fc ? "true" : "false",
+            esc_fc ? esc_fc : "", st->feed_manifest_url[0] ? "true" : "false",
+            st->ctx->cfg.quarantine_on_match ? "true" : "false",
+            (unsigned long long)st->last_update_unix, esc_upd ? esc_upd : "",
+            esc_rep ? esc_rep : "", (unsigned long long)st->ctx->stats.files,
+            (unsigned long long)st->ctx->stats.malware, (unsigned long long)st->ctx->stats.review,
+            (unsigned long long)st->ctx->stats.gaps, (unsigned long long)st->ctx->stats.limits,
+            (unsigned long long)st->ctx->stats.quarantined, esc_drv ? esc_drv : "",
+            esc_dev ? esc_dev : "", (unsigned long long)tbw.read_bytes,
+            (unsigned long long)tbw.write_bytes, (unsigned long long)tbw.estimated_nand_bytes,
+            tbw.tbw_consumed, tbw.rated_tbw_pct);
     }
 
-    pos += (size_t)snprintf(
-        buf + pos, cap - pos,
-        "\"generated_unix\":%llu,\"version\":\"%s\",\"yara_backend\":\"%s\","
-        "\"hooks\":\"%s\",\"privileged\":%s,\"fanotify\":%s,\"ebpf\":%s,"
-        "\"freshclam_found\":%s,\"freshclam_path\":\"%s\","
-        "\"custom_feed_configured\":%s,\"quarantine_on_match\":%s,"
-        "\"last_update_unix\":%llu,\"last_update_status\":\"%s\","
-        "\"report_path\":\"%s\","
-        "\"counters\":{\"files\":%llu,\"malware\":%llu,\"review\":%llu,"
-        "\"gaps\":%llu,\"limits\":%llu,\"quarantined\":%llu},"
-        "\"tbw\":{\"drive_label\":\"%s\",\"device_name\":\"%s\","
-        "\"read_bytes\":%llu,\"write_bytes\":%llu,\"estimated_nand_bytes\":%llu,"
-        "\"tbw_consumed\":%.12f,\"rated_tbw_pct\":%.9f},\"alerts\":[",
-        (unsigned long long)time(NULL), KC_VERSION, kaal_yara_backend_name(),
-        esc_hook ? esc_hook : "", st->plat_caps.privileged ? "true" : "false",
-        st->plat_caps.fanotify_active ? "true" : "false",
-        st->plat_caps.ebpf_active ? "true" : "false", has_fc ? "true" : "false",
-        esc_fc ? esc_fc : "", st->feed_manifest_url[0] ? "true" : "false",
-        st->ctx->cfg.quarantine_on_match ? "true" : "false",
-        (unsigned long long)st->last_update_unix, esc_upd ? esc_upd : "",
-        esc_rep ? esc_rep : "", (unsigned long long)st->ctx->stats.files,
-        (unsigned long long)st->ctx->stats.malware, (unsigned long long)st->ctx->stats.review,
-        (unsigned long long)st->ctx->stats.gaps, (unsigned long long)st->ctx->stats.limits,
-        (unsigned long long)st->ctx->stats.quarantined, esc_drv ? esc_drv : "",
-        esc_dev ? esc_dev : "", (unsigned long long)tbw.read_bytes,
-        (unsigned long long)tbw.write_bytes, (unsigned long long)tbw.estimated_nand_bytes,
-        tbw.tbw_consumed, tbw.rated_tbw_pct);
-
     size_t start = st->alert_count < MAX_RING_ALERTS ? 0 : st->alert_head;
-    for (size_t i = 0; i < st->alert_count && pos + 1024 < cap; ++i) {
+    for (size_t i = 0; ok && i < st->alert_count; ++i) {
         size_t idx = (start + i) % MAX_RING_ALERTS;
         const struct ipc_alert_item *it = &st->alerts[idx];
         char *ec = kc_json_escape(it->code);
         char *es = kc_json_escape(it->subject);
         char *ed = kc_json_escape(it->detail);
-        pos += (size_t)snprintf(
-            buf + pos, cap - pos,
-            "%s{\"time_unix_ms\":%llu,\"level\":\"%s\",\"code\":\"%s\","
-            "\"subject\":\"%s\",\"detail\":\"%s\"}",
-            i ? "," : "", (unsigned long long)it->time_unix_ms, it->level, ec ? ec : "",
-            es ? es : "", ed ? ed : "");
+        ok = sb_appendf(&buf, &cap, &pos,
+                        "%s{\"time_unix_ms\":%llu,\"level\":\"%s\",\"code\":\"%s\","
+                        "\"subject\":\"%s\",\"detail\":\"%s\"}",
+                        i ? "," : "", (unsigned long long)it->time_unix_ms, it->level,
+                        ec ? ec : "", es ? es : "", ed ? ed : "");
         free(ec);
         free(es);
         free(ed);
     }
-    pos += (size_t)snprintf(buf + pos, cap - pos, "],\"report_tail_jsonl\":\"%s\"}%s",
-                            esc_tail ? esc_tail : "", include_id ? "}" : "\n");
+    if (ok) {
+        ok = sb_appendf(&buf, &cap, &pos, "],\"report_tail_jsonl\":\"%s\"}%s",
+                        esc_tail ? esc_tail : "", include_id ? "}" : "\n");
+    }
 
     free(esc_hook);
     free(esc_upd);
@@ -863,6 +906,10 @@ static char *build_diagnostic_bundle_json(struct daemon_ipc_state *st, int64_t i
     free(esc_rep);
     free(esc_fc);
     free(esc_tail);
+    if (!ok) {
+        free(buf);
+        return NULL;
+    }
     return buf;
 }
 
@@ -896,6 +943,7 @@ static char *ipc_rpc_handler(const char *request_json, void *user_data) {
     if (!strcmp(method, "status.get")) {
         kaal_tbw_snapshot_t tbw;
         kaal_tbw_snapshot(&st->ctx->tbw, &tbw);
+        char *esc_mode = kc_json_escape(st->active_scan_mode);
         char *esc_hook = kc_json_escape(st->plat_caps.backend_summary);
         char *esc_upd = kc_json_escape(st->last_update_status);
         char *esc_drv = kc_json_escape(tbw.drive_label);
@@ -912,7 +960,8 @@ static char *ipc_rpc_handler(const char *request_json, void *user_data) {
                 "\"tbw\":{\"drive_label\":\"%s\",\"device_name\":\"%s\",\"read_bytes\":%llu,"
                 "\"write_bytes\":%llu,\"estimated_nand_bytes\":%llu,\"tbw_consumed\":%.12f,"
                 "\"rated_tbw_pct\":%.9f}}}",
-                (long long)id, KC_VERSION, st->worker ? "true" : "false", st->active_scan_mode,
+                (long long)id, KC_VERSION, st->worker ? "true" : "false",
+                esc_mode ? esc_mode : "quick",
                 esc_hook ? esc_hook : "", st->plat_caps.privileged ? "true" : "false",
                 st->plat_caps.fanotify_active ? "true" : "false",
                 st->plat_caps.ebpf_active ? "true" : "false", kaal_yara_backend_name(),
@@ -928,6 +977,7 @@ static char *ipc_rpc_handler(const char *request_json, void *user_data) {
                 (unsigned long long)tbw.estimated_nand_bytes, tbw.tbw_consumed,
                 tbw.rated_tbw_pct) < 0)
             reply = NULL;
+        free(esc_mode);
         free(esc_hook);
         free(esc_upd);
         free(esc_drv);
@@ -935,14 +985,18 @@ static char *ipc_rpc_handler(const char *request_json, void *user_data) {
         free(esc_rep);
     } else if (!strcmp(method, "scan.start")) {
         const char *mode = kaal_json_str(req, "mode", "quick");
-        if (st->worker) {
+        if (strcmp(mode, "quick") != 0 && strcmp(mode, "full") != 0 && strcmp(mode, "apps") != 0) {
+            if (asprintf(&reply, "{\"id\":%lld,\"ok\":false,\"error\":\"invalid_mode\"}",
+                         (long long)id) < 0)
+                reply = NULL;
+        } else if (st->worker) {
             if (asprintf(&reply, "{\"id\":%lld,\"ok\":false,\"error\":\"scan_already_running\"}",
                          (long long)id) < 0)
                 reply = NULL;
         } else {
             st->ctx->cfg.scan_full = !strcmp(mode, "full");
             st->ctx->cfg.scan_apps = !strcmp(mode, "apps");
-            snprintf(st->active_scan_mode, sizeof(st->active_scan_mode), "%.31s", mode);
+            snprintf(st->active_scan_mode, sizeof(st->active_scan_mode), "%s", mode);
             st->worker = start_worker(st->ctx, &st->worker_fd);
             if (asprintf(&reply, "{\"id\":%lld,\"ok\":%s,\"mode\":\"%s\"}", (long long)id,
                          st->worker ? "true" : "false", mode) < 0)
@@ -954,32 +1008,36 @@ static char *ipc_rpc_handler(const char *request_json, void *user_data) {
         if (asprintf(&reply, "{\"id\":%lld,\"ok\":true}", (long long)id) < 0)
             reply = NULL;
     } else if (!strcmp(method, "alerts.list")) {
-        size_t cap = 4096 + st->alert_count * 1024;
+        size_t cap = 4096, pos = 0;
         char *buf = malloc(cap);
-        if (buf) {
-            size_t pos = (size_t)snprintf(buf, cap, "{\"id\":%lld,\"ok\":true,\"alerts\":[",
-                                          (long long)id);
-            size_t start =
-                st->alert_count < MAX_RING_ALERTS ? 0 : st->alert_head;
-            for (size_t i = 0; i < st->alert_count && pos + 1024 < cap; ++i) {
+        bool ok = buf != NULL;
+        if (ok) {
+            buf[0] = '\0';
+            ok = sb_appendf(&buf, &cap, &pos, "{\"id\":%lld,\"ok\":true,\"alerts\":[",
+                            (long long)id);
+            size_t start = st->alert_count < MAX_RING_ALERTS ? 0 : st->alert_head;
+            for (size_t i = 0; ok && i < st->alert_count; ++i) {
                 size_t idx = (start + i) % MAX_RING_ALERTS;
                 const struct ipc_alert_item *it = &st->alerts[idx];
                 char *ec = kc_json_escape(it->code);
                 char *es = kc_json_escape(it->subject);
                 char *ed = kc_json_escape(it->detail);
-                pos += (size_t)snprintf(
-                    buf + pos, cap - pos,
-                    "%s{\"time_unix_ms\":%llu,\"level\":\"%s\",\"code\":\"%s\","
-                    "\"subject\":\"%s\",\"detail\":\"%s\"}",
-                    i ? "," : "", (unsigned long long)it->time_unix_ms, it->level, ec ? ec : "",
-                    es ? es : "", ed ? ed : "");
+                ok = sb_appendf(&buf, &cap, &pos,
+                                "%s{\"time_unix_ms\":%llu,\"level\":\"%s\",\"code\":\"%s\","
+                                "\"subject\":\"%s\",\"detail\":\"%s\"}",
+                                i ? "," : "", (unsigned long long)it->time_unix_ms, it->level,
+                                ec ? ec : "", es ? es : "", ed ? ed : "");
                 free(ec);
                 free(es);
                 free(ed);
             }
-            snprintf(buf + pos, cap - pos, "]}");
-            reply = buf;
+            if (ok)
+                ok = sb_appendf(&buf, &cap, &pos, "]}");
         }
+        if (ok)
+            reply = buf;
+        else
+            free(buf);
     } else if (!strcmp(method, "alerts.clear")) {
         st->alert_head = 0;
         st->alert_count = 0;
@@ -1008,49 +1066,65 @@ static char *ipc_rpc_handler(const char *request_json, void *user_data) {
         size_t cnt = 0;
         char qerr[256] = {0};
         (void)kaal_quarantine_list(st->ctx->cfg.state, &entries, &cnt, qerr, sizeof(qerr));
-        size_t cap = 1024 + cnt * 1024;
+        size_t cap = 1024, pos = 0;
         char *buf = malloc(cap);
-        if (buf) {
-            size_t pos = (size_t)snprintf(buf, cap, "{\"id\":%lld,\"ok\":true,\"entries\":[",
-                                          (long long)id);
-            for (size_t i = 0; i < cnt && pos + 1024 < cap; ++i) {
+        bool ok = buf != NULL;
+        if (ok) {
+            buf[0] = '\0';
+            ok = sb_appendf(&buf, &cap, &pos, "{\"id\":%lld,\"ok\":true,\"entries\":[",
+                            (long long)id);
+            for (size_t i = 0; ok && i < cnt; ++i) {
+                char *eid = kc_json_escape(entries[i].id);
                 char *ep = kc_json_escape(entries[i].original_path);
+                char *es = kc_json_escape(entries[i].sha256);
                 char *er = kc_json_escape(entries[i].rule_name);
-                pos += (size_t)snprintf(
-                    buf + pos, cap - pos,
-                    "%s{\"id\":\"%s\",\"original_path\":\"%s\",\"sha256\":\"%s\","
-                    "\"rule\":\"%s\",\"size_bytes\":%llu}",
-                    i ? "," : "", entries[i].id, ep ? ep : "", entries[i].sha256, er ? er : "",
-                    (unsigned long long)entries[i].size_bytes);
+                ok = sb_appendf(&buf, &cap, &pos,
+                                "%s{\"id\":\"%s\",\"original_path\":\"%s\",\"sha256\":\"%s\","
+                                "\"rule\":\"%s\",\"size_bytes\":%llu}",
+                                i ? "," : "", eid ? eid : "", ep ? ep : "", es ? es : "",
+                                er ? er : "", (unsigned long long)entries[i].size_bytes);
+                free(eid);
                 free(ep);
+                free(es);
                 free(er);
             }
-            snprintf(buf + pos, cap - pos, "]}");
-            reply = buf;
+            if (ok)
+                ok = sb_appendf(&buf, &cap, &pos, "]}");
         }
+        if (ok)
+            reply = buf;
+        else
+            free(buf);
         kaal_quarantine_free_list(entries);
     } else if (!strcmp(method, "quarantine.restore")) {
         const char *qid = kaal_json_str(req, "quarantine_id", "");
         char qerr[256] = {0};
-        bool ok = kaal_quarantine_restore(st->ctx->cfg.state, qid, NULL, &st->ctx->tbw, qerr,
-                                          sizeof(qerr));
+        bool ok = kaal_mcp_restore_quarantined(st->ctx->cfg.state, qid, NULL, &st->ctx->tbw, qerr,
+                                               sizeof(qerr));
+        char *eq = kc_json_escape(ok ? "" : qerr);
         if (asprintf(&reply, "{\"id\":%lld,\"ok\":%s,\"error\":\"%s\"}", (long long)id,
-                     ok ? "true" : "false", ok ? "" : qerr) < 0)
+                     ok ? "true" : "false", eq ? eq : "") < 0)
             reply = NULL;
+        free(eq);
     } else if (!strcmp(method, "quarantine.delete")) {
         const char *qid = kaal_json_str(req, "quarantine_id", "");
         char qerr[256] = {0};
         bool ok = kaal_quarantine_delete(st->ctx->cfg.state, qid, qerr, sizeof(qerr));
+        char *eq = kc_json_escape(ok ? "" : qerr);
         if (asprintf(&reply, "{\"id\":%lld,\"ok\":%s,\"error\":\"%s\"}", (long long)id,
-                     ok ? "true" : "false", ok ? "" : qerr) < 0)
+                     ok ? "true" : "false", eq ? eq : "") < 0)
             reply = NULL;
+        free(eq);
     } else if (!strcmp(method, "updater.run")) {
-        const char *req_url = kaal_json_str(req, "manifest_url", "");
-        const char *req_key = kaal_json_str(req, "pubkey", "");
-        if (req_url && *req_url)
-            snprintf(st->feed_manifest_url, sizeof(st->feed_manifest_url), "%s", req_url);
-        if (req_key && *req_key)
-            snprintf(st->feed_pubkey_hex, sizeof(st->feed_pubkey_hex), "%s", req_key);
+        /* Refuse caller-supplied feed URL or Ed25519 trust anchor overrides over IPC. */
+        if (kaal_json_get(req, "manifest_url") || kaal_json_get(req, "pubkey")) {
+            if (asprintf(&reply,
+                         "{\"id\":%lld,\"ok\":false,\"error\":\"feed_override_forbidden\"}",
+                         (long long)id) < 0)
+                reply = NULL;
+            kaal_json_free(req);
+            return reply ? reply : strdup("{\"ok\":false,\"error\":\"oom\"}");
+        }
 
         st->last_update_unix = (uint64_t)time(NULL);
         bool ok = false;
@@ -1085,22 +1159,20 @@ static char *ipc_rpc_handler(const char *request_json, void *user_data) {
     } else if (!strcmp(method, "logs.export")) {
         reply = build_diagnostic_bundle_json(st, id, true);
     } else if (!strcmp(method, "config.set")) {
+        /* Reject runtime trust-anchor or updater URL overrides via IPC. */
+        if (kaal_json_get(req, "manifest_url") || kaal_json_get(req, "pubkey")) {
+            if (asprintf(&reply,
+                         "{\"id\":%lld,\"ok\":false,\"error\":\"feed_override_forbidden\"}",
+                         (long long)id) < 0)
+                reply = NULL;
+            kaal_json_free(req);
+            return reply ? reply : strdup("{\"ok\":false,\"error\":\"oom\"}");
+        }
         if (kaal_json_get(req, "quarantine_on_match"))
             st->ctx->cfg.quarantine_on_match = kaal_json_bool(req, "quarantine_on_match", false);
         if (kaal_json_get(req, "update_interval"))
             st->ctx->cfg.update_interval =
                 (unsigned)kaal_json_int(req, "update_interval", st->ctx->cfg.update_interval);
-        if (kaal_json_get(req, "manifest_url"))
-            snprintf(st->feed_manifest_url, sizeof(st->feed_manifest_url), "%s",
-                     kaal_json_str(req, "manifest_url", ""));
-        if (kaal_json_get(req, "pubkey"))
-            snprintf(st->feed_pubkey_hex, sizeof(st->feed_pubkey_hex), "%s",
-                     kaal_json_str(req, "pubkey", ""));
-        if (kaal_json_get(req, "last_update_status")) {
-            st->last_update_unix = (uint64_t)time(NULL);
-            snprintf(st->last_update_status, sizeof(st->last_update_status), "%s",
-                     kaal_json_str(req, "last_update_status", ""));
-        }
         if (asprintf(&reply, "{\"id\":%lld,\"ok\":true}", (long long)id) < 0)
             reply = NULL;
     } else {
@@ -1252,11 +1324,14 @@ static int handle_mcp_subcommand(int argc, char **argv) {
     if (!strcmp(sub, "mcp-remove")) {
         const char *server_name = NULL;
         const char *cfg_path = NULL;
+        const char *q_target = NULL;
         bool quarantine = false;
         uint64_t pgid = 0;
         for (int i = 2; i < argc; ++i) {
             if (!strcmp(argv[i], "--quarantine"))
                 quarantine = true;
+            else if (!strcmp(argv[i], "--quarantine-target") && i + 1 < argc)
+                q_target = argv[++i];
             else if (!strcmp(argv[i], "--config") && i + 1 < argc)
                 cfg_path = argv[++i];
             else if (!strcmp(argv[i], "--state-dir") && i + 1 < argc)
@@ -1265,7 +1340,7 @@ static int handle_mcp_subcommand(int argc, char **argv) {
                 (void)kc_number(argv[++i], 2, UINT64_MAX, &pgid);
             else if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) {
                 puts("Usage: kaal-security-agent mcp-remove <server-name> [--config PATH] "
-                     "[--quarantine] [--pgid PID] [--state-dir DIR]");
+                     "[--quarantine] [--quarantine-target PATH] [--pgid PID] [--state-dir DIR]");
                 return 0;
             } else if (argv[i][0] != '-' && !server_name) {
                 server_name = argv[i];
@@ -1279,9 +1354,39 @@ static int handle_mcp_subcommand(int argc, char **argv) {
             return 2;
         }
         char rerr[256] = {0};
-        if (!kaal_mcp_remove_server(state, cfg_path, home, server_name, quarantine, pgid, &tbw,
-                                    rerr, sizeof(rerr))) {
+        if (!kaal_mcp_remove_server_ex(state, cfg_path, home, server_name, quarantine, q_target,
+                                       pgid, &tbw, rerr, sizeof(rerr))) {
             fprintf(stderr, "mcp-remove: %s\n", rerr);
+            return 2;
+        }
+        return 0;
+    }
+
+    if (!strcmp(sub, "mcp-restore")) {
+        const char *qid = NULL;
+        const char *restore_to = NULL;
+        for (int i = 2; i < argc; ++i) {
+            if (!strcmp(argv[i], "--to") && i + 1 < argc)
+                restore_to = argv[++i];
+            else if (!strcmp(argv[i], "--state-dir") && i + 1 < argc)
+                snprintf(state, sizeof(state), "%s", argv[++i]);
+            else if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) {
+                puts("Usage: kaal-security-agent mcp-restore <id> [--to PATH] [--state-dir DIR]");
+                return 0;
+            } else if (argv[i][0] != '-' && !qid) {
+                qid = argv[i];
+            } else {
+                fprintf(stderr, "mcp-restore: unknown argument '%s'\n", argv[i]);
+                return 2;
+            }
+        }
+        if (!qid) {
+            fprintf(stderr, "mcp-restore: missing <id>\n");
+            return 2;
+        }
+        char rerr[256] = {0};
+        if (!kaal_mcp_restore_quarantined(state, qid, restore_to, &tbw, rerr, sizeof(rerr))) {
+            fprintf(stderr, "mcp-restore: %s\n", rerr);
             return 2;
         }
         return 0;
@@ -1291,7 +1396,8 @@ static int handle_mcp_subcommand(int argc, char **argv) {
 
 int main(int argc, char **argv) {
     umask(0077);
-    if (argc >= 2 && (!strcmp(argv[1], "mcp-audit") || !strcmp(argv[1], "mcp-remove")))
+    if (argc >= 2 && (!strcmp(argv[1], "mcp-audit") || !strcmp(argv[1], "mcp-remove") ||
+                      !strcmp(argv[1], "mcp-restore")))
         return handle_mcp_subcommand(argc, argv);
     struct kc_context *c = calloc(1, sizeof(*c));
     if (!c)

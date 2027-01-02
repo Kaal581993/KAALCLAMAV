@@ -23,14 +23,14 @@ mod __rust_anything_c_abi {
 /// `bool kaal_fw_validate_ip_or_cidr(const char *ip)` (`src/net/firewall_builder.c:43`).
 #[cfg(not(feature = "shadow"))]
 // SAFETY: exported under the C name it replaces: link it instead of the original object.
-#[unsafe(no_mangle)]
+#[no_mangle]
 pub extern "C" fn kaal_fw_validate_ip_or_cidr(ip: *const c_char) -> bool {
     port::kaal_fw_validate_ip_or_cidr(crate::__rust_anything_c_abi::c_str(ip))
 }
 
 /// `kaal_fw_validate_ip_or_cidr` as `rust_anything_kaal_fw_validate_ip_or_cidr`, for shadow builds beside the original.
 // SAFETY: a name no C code defines.
-#[unsafe(no_mangle)]
+#[no_mangle]
 pub extern "C" fn rust_anything_kaal_fw_validate_ip_or_cidr(ip: *const c_char) -> bool {
     port::kaal_fw_validate_ip_or_cidr(crate::__rust_anything_c_abi::c_str(ip))
 }

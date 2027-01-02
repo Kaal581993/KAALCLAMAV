@@ -7,8 +7,8 @@ JOBS ?= $(shell nproc 2>/dev/null || echo 4)
 
 all: $(BUILD_DIR)/CMakeCache.txt
 	$(CMAKE) --build $(BUILD_DIR) -j$(JOBS)
-	@ln -sf $(BUILD_DIR)/kaalclamav KaalClam
-	@ln -sf $(BUILD_DIR)/kaalclamav kaalclamav
+	@ln -sf $(BUILD_DIR)/kaal-security-agent kaal-security-agent
+	@ln -sf $(BUILD_DIR)/kaal-security-agent kaal
 
 $(BUILD_DIR)/CMakeCache.txt: native/CMakeLists.txt ui/CMakeLists.txt
 	$(CMAKE) -S native -B $(BUILD_DIR) -DCMAKE_BUILD_TYPE=RelWithDebInfo
@@ -29,7 +29,7 @@ install: all
 	$(CMAKE) --install $(BUILD_DIR)
 
 dist:
-	git archive --format=tar.gz --prefix=KAALCLAMAV-2.0.0/ -o KAALCLAMAV-2.0.0-source.tar.gz HEAD
+	git archive --format=tar.gz --prefix=KAAL-SHANI-Security-2.2.0/ -o KAAL-SHANI-Security-2.2.0-source.tar.gz HEAD
 
 clean:
-	rm -rf $(BUILD_DIR) $(BUILD_DIR)-asan KaalClam kaalclamav
+	rm -rf $(BUILD_DIR) $(BUILD_DIR)-asan kaal-security-agent kaal KaalClam kaalclamav

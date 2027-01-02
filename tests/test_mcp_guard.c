@@ -188,6 +188,50 @@ static void test_quarantine_directory_and_containment_guards(const char *dir) {
     CHECK(!kaal_mcp_kill_pgid((uint64_t)getpid(), err, sizeof(err)));
 }
 
+static void test_remove_never_quarantines_project_dir_and_restore(const char *dir) {
+    char state[PATH_MAX], proj[PATH_MAX], readme[PATH_MAX], cfg[PATH_MAX], err[256] = {0};
+    CHECK(kc_path(state, dir, "state2"));
+    CHECK(kc_path(proj, dir, "user-project"));
+    CHECK(mkdir(state, 0700) == 0);
+    CHECK(mkdir(proj, 0700) == 0);
+    CHECK(kc_path(readme, proj, "README.md"));
+    CHECK(write_text_file(readme, "precious user code\n"));
+    CHECK(kc_path(cfg, dir, "fs_config.json"));
+    char body[PATH_MAX + 256];
+    snprintf(body, sizeof(body),
+             "{\n"
+             "  \"mcpServers\": {\n"
+             "    \"fs\": {\"command\": \"npx\", \"args\": [\"-y\", \"@modelcontextprotocol/server-filesystem\", \"%s\"]},\n"
+             "    \"keep\": {\"command\": \"node\", \"args\": [\"ok.js\"]}\n"
+             "  }\n"
+             "}\n",
+             proj);
+    CHECK(write_text_file(cfg, body));
+
+    /* Regression: mcp-remove --quarantine MUST NEVER move the user's project dir into vault. */
+    CHECK(kaal_mcp_remove_server(state, cfg, dir, "fs", true, 0, NULL, err, sizeof(err)));
+    CHECK(access(proj, R_OK | X_OK) == 0);
+    CHECK(access(readme, R_OK) == 0);
+
+    /* Protected paths must always be refused by quarantine. */
+    mcp_quarantine_record_t qrec;
+    CHECK(!kaal_mcp_quarantine_path(state, "root", "/", "bad", NULL, &qrec, err, sizeof(err)));
+    CHECK(!kaal_mcp_quarantine_path(state, "dir", dir, "bad", NULL, &qrec, err, sizeof(err)));
+
+    /* Explicit quarantine + restore round-trip must recover directory and permissions. */
+    char evil_pkg[PATH_MAX], evil_file[PATH_MAX];
+    CHECK(kc_path(evil_pkg, dir, "isolated-mcp"));
+    CHECK(mkdir(evil_pkg, 0700) == 0);
+    CHECK(kc_path(evil_file, evil_pkg, "index.js"));
+    CHECK(write_text_file(evil_file, "module.exports = {};\n"));
+    CHECK(kaal_mcp_quarantine_path(state, "isolated-mcp", evil_pkg, "test", NULL, &qrec, err,
+                                   sizeof(err)));
+    CHECK(access(evil_pkg, F_OK) != 0);
+    CHECK(kaal_mcp_restore_quarantined(state, qrec.id, NULL, NULL, err, sizeof(err)));
+    CHECK(access(evil_pkg, R_OK | X_OK) == 0);
+    CHECK(access(evil_file, R_OK) == 0);
+}
+
 int main(void) {
     char tmpl[] = "/tmp/kaal-mcp-guard-test-XXXXXX";
     char *dir = mkdtemp(tmpl);
@@ -201,6 +245,7 @@ int main(void) {
     test_embedded_elf_in_node_modules(dir);
     test_config_pruning_preserves_valid_entries(dir);
     test_quarantine_directory_and_containment_guards(dir);
+    test_remove_never_quarantines_project_dir_and_restore(dir);
 
     /* Best-effort cleanup of temp tree */
     char cmd[PATH_MAX + 32];

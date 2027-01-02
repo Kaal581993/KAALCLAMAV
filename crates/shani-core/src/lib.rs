@@ -6,6 +6,7 @@
 //! - [`ipc`]: line-delimited JSON-RPC IPC client for the C17 kernel daemon.
 
 pub mod ipc;
+pub mod json;
 pub mod redact;
 pub mod scanner;
 pub mod skill_guard;
@@ -95,54 +96,11 @@ pub fn json_escape(input: &str) -> String {
     out
 }
 
-/// Extract a top-level or nested JSON string value for `key` (zero-dep parser helper).
+/// Extract a top-level or nested JSON string value for `key` using the RFC 8259 parser.
 pub fn json_find_str(json: &str, key: &str) -> Option<String> {
-    let needle = format!("\"{}\"", key);
-    let mut search_from = 0;
-    while let Some(rel) = json[search_from..].find(&needle) {
-        let idx = search_from + rel + needle.len();
-        let rest = json[idx..].trim_start();
-        if let Some(after_colon) = rest.strip_prefix(':') {
-            let val = after_colon.trim_start();
-            if let Some(after_quote) = val.strip_prefix('"') {
-                return parse_json_string(after_quote);
-            }
-        }
-        search_from = idx;
-    }
-    None
-}
-
-fn parse_json_string(s: &str) -> Option<String> {
-    let mut out = String::new();
-    let mut chars = s.chars();
-    while let Some(ch) = chars.next() {
-        match ch {
-            '"' => return Some(out),
-            '\\' => match chars.next()? {
-                '"' => out.push('"'),
-                '\\' => out.push('\\'),
-                '/' => out.push('/'),
-                'n' => out.push('\n'),
-                'r' => out.push('\r'),
-                't' => out.push('\t'),
-                'u' => {
-                    let mut hex = String::with_capacity(4);
-                    for _ in 0..4 {
-                        hex.push(chars.next()?);
-                    }
-                    if let Ok(code) = u32::from_str_radix(&hex, 16) {
-                        if let Some(c) = char::from_u32(code) {
-                            out.push(c);
-                        }
-                    }
-                }
-                other => out.push(other),
-            },
-            other => out.push(other),
-        }
-    }
-    None
+    json::parse_json(json)
+        .ok()
+        .and_then(|v| v.find_first_str(key).map(|s| s.to_string()))
 }
 
 /// Decode simple percent-encoding (`%XX`) so traversal tokens like `%2e%2e%2f` cannot evade checks.
@@ -219,14 +177,58 @@ fn normalize_lexical(path: &str) -> Option<String> {
     }
 }
 
+/// Canonicalize `path` if it exists, or canonicalize its nearest existing ancestor and re-append
+/// remaining path components (catching symlinked parent directories even for new files).
+/// Returns `None` if an existing path component is a dangling symlink.
+fn canonicalize_with_existing_ancestor(path: &std::path::Path) -> Option<std::path::PathBuf> {
+    let mut existing = path.to_path_buf();
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    loop {
+        match std::fs::symlink_metadata(&existing) {
+            Ok(meta) => {
+                // Reject dangling symlinks inside the workspace so targets cannot escape on create.
+                if meta.file_type().is_symlink() {
+                    let canon = std::fs::canonicalize(&existing).ok()?;
+                    let mut out = canon;
+                    for seg in tail.into_iter().rev() {
+                        out.push(seg);
+                    }
+                    return Some(out);
+                }
+                let canon = std::fs::canonicalize(&existing).ok()?;
+                let mut out = canon;
+                for seg in tail.into_iter().rev() {
+                    out.push(seg);
+                }
+                return Some(out);
+            }
+            Err(_) => {
+                let name = existing.file_name()?.to_os_string();
+                tail.push(name);
+                if !existing.pop() {
+                    return None;
+                }
+            }
+        }
+    }
+}
+
 /// Return true if `target` resolves strictly inside `workspace` without `..` traversal,
-/// home-relative (`~`) expansion, remote `file://` host, or UNC path escapes.
+/// home-relative (`~`) expansion, remote `file://` host, UNC path escapes, or symlinked parents.
 pub fn is_within_workspace(workspace: &str, target: &str) -> bool {
     if workspace.is_empty() || target.is_empty() || target.contains('\0') {
         return false;
     }
 
-    let decoded_raw = percent_decode(target);
+    // Iteratively percent-decode (up to 3 passes) to stop double-encoded traversal (%252e%252e).
+    let mut decoded_raw = target.to_string();
+    for _ in 0..3 {
+        let next = percent_decode(&decoded_raw);
+        if next == decoded_raw {
+            break;
+        }
+        decoded_raw = next;
+    }
     if decoded_raw.contains('\0') {
         return false;
     }
@@ -289,12 +291,28 @@ pub fn is_within_workspace(workspace: &str, target: &str) -> bool {
         return false;
     }
 
-    // When both workspace and resolved path exist on disk, also verify canonicalized symlink target.
-    if let (Ok(canon_ws), Ok(canon_target)) = (
-        std::fs::canonicalize(workspace),
-        std::fs::canonicalize(&resolved),
-    ) {
-        return canon_target.starts_with(canon_ws);
+    // When workspace exists on disk, canonicalize BOTH workspace and the resolved target's
+    // nearest existing ancestor so new files created via a symlinked parent dir are caught too.
+    if let Ok(canon_ws) = std::fs::canonicalize(workspace) {
+        let target_path = std::path::Path::new(&resolved);
+        // Check every existing prefix component for dangling symlinks too.
+        let mut prefix = std::path::PathBuf::new();
+        for comp in target_path.components() {
+            prefix.push(comp);
+            if let Ok(meta) = std::fs::symlink_metadata(&prefix) {
+                if meta.file_type().is_symlink() {
+                    match std::fs::canonicalize(&prefix) {
+                        Ok(real) if !real.starts_with(&canon_ws) => return false,
+                        Err(_) => return false,
+                        Ok(_) => {}
+                    }
+                }
+            }
+        }
+        match canonicalize_with_existing_ancestor(target_path) {
+            Some(canon_target) => return canon_target.starts_with(&canon_ws),
+            None => return false,
+        }
     }
 
     true
@@ -352,6 +370,29 @@ mod tests {
             link.to_str().unwrap()
         ));
         assert!(!is_within_workspace(ws.to_str().unwrap(), "escape.txt"));
+
+        // Non-existent file through a symlinked parent directory must also be blocked.
+        let outside_dir = base.join("outside_dir");
+        std::fs::create_dir_all(&outside_dir).unwrap();
+        let sym_dir = ws.join("symdir");
+        std::os::unix::fs::symlink(&outside_dir, &sym_dir).unwrap();
+        let new_via_sym = sym_dir.join("brand_new_file.txt");
+        assert!(!is_within_workspace(
+            ws.to_str().unwrap(),
+            new_via_sym.to_str().unwrap()
+        ));
+        assert!(!is_within_workspace(
+            ws.to_str().unwrap(),
+            "symdir/nested/brand_new_file.txt"
+        ));
+
+        // Dangling symlink pointing outside must also be blocked.
+        let dangling = ws.join("dangling.txt");
+        std::os::unix::fs::symlink(outside_dir.join("nope.txt"), &dangling).unwrap();
+        assert!(!is_within_workspace(
+            ws.to_str().unwrap(),
+            dangling.to_str().unwrap()
+        ));
 
         let _ = std::fs::remove_dir_all(&base);
     }

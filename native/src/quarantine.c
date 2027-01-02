@@ -30,23 +30,21 @@ bool kaal_quarantine_init(const char *state_dir, char *err, size_t err_sz) {
         snprintf(err, err_sz, "Missing state directory");
         return false;
     }
-    if (kc_secure_dir(state_dir, 0700) < 0 && errno != EEXIST) {
-        /* Fallback mkdir if non-root parent check fails in sandboxed paths */
-        if (mkdir(state_dir, 0700) < 0 && errno != EEXIST) {
-            snprintf(err, err_sz, "Cannot create state dir %s: %s", state_dir, strerror(errno));
-            return false;
-        }
+    if (kc_secure_dir(state_dir, 0700) < 0) {
+        snprintf(err, err_sz, "Insecure or unavailable state dir %s: %s", state_dir,
+                 strerror(errno));
+        return false;
     }
     char qdir[PATH_MAX];
     if (!kc_path(qdir, state_dir, "quarantine")) {
         snprintf(err, err_sz, "Quarantine path too long");
         return false;
     }
-    if (mkdir(qdir, 0700) < 0 && errno != EEXIST) {
-        snprintf(err, err_sz, "Cannot create %s: %s", qdir, strerror(errno));
+    if (kc_secure_dir(qdir, 0700) < 0) {
+        snprintf(err, err_sz, "Insecure or unavailable quarantine dir %s: %s", qdir,
+                 strerror(errno));
         return false;
     }
-    (void)chmod(qdir, 0700);
     return true;
 }
 

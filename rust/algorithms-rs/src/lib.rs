@@ -25,7 +25,7 @@ mod __rust_anything_c_abi {
 /// `uint64_t kc_hash_bytes(const void *data, size_t n)` (`src/algorithms.c:6`).
 #[cfg(not(feature = "shadow"))]
 // SAFETY: exported under the C name it replaces: link it instead of the original object.
-#[unsafe(no_mangle)]
+#[no_mangle]
 pub extern "C" fn kc_hash_bytes(data: *const std::ffi::c_void, n: usize) -> u64 {
     port::kc_hash_bytes(crate::__rust_anything_c_abi::bytes(
         data.cast::<u8>(),
@@ -35,7 +35,7 @@ pub extern "C" fn kc_hash_bytes(data: *const std::ffi::c_void, n: usize) -> u64 
 
 /// `kc_hash_bytes` as `rust_anything_kc_hash_bytes`, for shadow builds beside the original.
 // SAFETY: a name no C code defines.
-#[unsafe(no_mangle)]
+#[no_mangle]
 pub extern "C" fn rust_anything_kc_hash_bytes(data: *const std::ffi::c_void, n: usize) -> u64 {
     port::kc_hash_bytes(crate::__rust_anything_c_abi::bytes(
         data.cast::<u8>(),

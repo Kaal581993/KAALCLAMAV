@@ -1,5 +1,5 @@
 Name:           kaalclamav
-Version:        2.1.1
+Version:        2.2.0
 Release:        1%{?dist}
 Summary:        Cross-platform C17 antivirus, kernel/eBPF monitor, and agentic threat suite
 License:        GPL-2.0-or-later
@@ -17,7 +17,7 @@ eBPF/fanotify kernel monitoring, AI agentic harness & spyware detection,
 installed package integrity scanning, and SSD TBW consumption telemetry.
 
 %prep
-%autosetup -n KAALCLAMAV-%{version}
+%autosetup -n KAAL_SHANI_Security_Agent-%{version}
 
 %build
 %cmake -S native -G Ninja
@@ -32,8 +32,10 @@ installed package integrity scanning, and SSD TBW consumption telemetry.
 %files
 %license COPYING LICENSE.md
 %doc README.md
-%{_bindir}/kaalclamav
-%{_bindir}/KaalClam
+%{_bindir}/kaal-security-agent
+%{_bindir}/kaal
 %{_bindir}/kaal-updater
-%{_bindir}/kaalclamav-ui
+%{_bindir}/kaal-security-agent-ui
 %{_datadir}/kaalclamav/rules/
+%{_datadir}/applications/kaal-security-agent.desktop
+%{_datadir}/icons/hicolor/256x256/apps/kaal-security-agent.png

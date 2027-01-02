@@ -28,6 +28,8 @@ package() {
   DESTDIR="$pkgdir" cmake --install build
   install -Dm644 "KAAL_SHANI_Security_Agent-$pkgver/packaging/systemd/kaalclamav.service" \
     "$pkgdir/usr/lib/systemd/system/kaalclamav.service"
+  install -Dm644 "KAAL_SHANI_Security_Agent-$pkgver/packaging/systemd/kaal-updater.service" \
+    "$pkgdir/usr/lib/systemd/system/kaal-updater.service"
   install -Dm644 "KAAL_SHANI_Security_Agent-$pkgver/packaging/systemd/kaal-updater.timer" \
     "$pkgdir/usr/lib/systemd/system/kaal-updater.timer"
 }

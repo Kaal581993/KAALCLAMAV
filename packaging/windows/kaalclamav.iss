@@ -1,6 +1,6 @@
-#define MyAppName "KAALCLAMAV"
-#define MyAppVersion "2.1.1"
-#define MyAppPublisher "KAALCLAMAV Project"
+#define MyAppName "KAAL-SHANI-Security"
+#define MyAppVersion "2.2.0"
+#define MyAppPublisher "KAAL-SHANI-Security Project"
 #define MyAppURL "https://github.com/Kaal581993/KAAL_SHANI_Security_Agent"
 
 [Setup]
@@ -11,7 +11,7 @@ AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
 DefaultDirName={autopf}\KAALCLAMAV
 DefaultGroupName={#MyAppName}
-OutputBaseFilename=KAALCLAMAV-2.1.1-win64-setup
+OutputBaseFilename=KAAL-SHANI-Security-2.2.0-win64-setup
 Compression=lzma2
 SolidCompression=yes
 ArchitecturesAllowed=x64compatible
@@ -19,14 +19,14 @@ ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=admin
 
 [Files]
-Source: "build\Release\kaalclamav.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "build\Release\kaal-security-agent.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "build\Release\kaal-updater.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "build\Release\kaalclamav-ui.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "build\Release\kaal-security-agent-ui.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "rules\*"; DestDir: "{app}\rules"; Flags: recursesubdirs ignoreversion
 
 [Icons]
-Name: "{group}\KAALCLAMAV Security Suite"; Filename: "{app}\kaalclamav-ui.exe"
-Name: "{commondesktop}\KAALCLAMAV"; Filename: "{app}\kaalclamav-ui.exe"
+Name: "{group}\KAAL-SHANI-Security Suite"; Filename: "{app}\kaal-security-agent-ui.exe"
+Name: "{commondesktop}\KAAL-SHANI-Security"; Filename: "{app}\kaal-security-agent-ui.exe"
 
 [Run]
-Filename: "{app}\kaalclamav-ui.exe"; Description: "Launch KAALCLAMAV"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\kaal-security-agent-ui.exe"; Description: "Launch KAAL-SHANI-Security"; Flags: nowait postinstall skipifsilent

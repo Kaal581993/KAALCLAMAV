@@ -314,22 +314,62 @@ fn walk_target(
 }
 
 fn backup_to_vault(vault_dir: &Path, original: &Path, bytes: &[u8]) -> std::io::Result<PathBuf> {
-    fs::create_dir_all(vault_dir)?;
-    let ts = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
-    let id = format!("{ts}-{:016x}", fnv1a_64(bytes));
-    let bak_path = vault_dir.join(format!("{id}.bak"));
-    let meta_path = vault_dir.join(format!("{id}.meta.json"));
-    fs::write(&bak_path, bytes)?;
-    let meta = format!(
-        "{{\"id\":\"{id}\",\"original_path\":\"{}\",\"size_bytes\":{},\"timestamp_ms\":{ts}}}\n",
-        json_escape(&original.display().to_string()),
-        bytes.len()
-    );
-    fs::write(meta_path, meta)?;
-    Ok(bak_path)
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+        if !vault_dir.exists() {
+            fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(vault_dir)?;
+        }
+        fs::set_permissions(vault_dir, fs::Permissions::from_mode(0o700))?;
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let id = format!("{ts}-{:016x}", fnv1a_64(bytes));
+        let bak_path = vault_dir.join(format!("{id}.bak"));
+        let meta_path = vault_dir.join(format!("{id}.meta.json"));
+        let meta = format!(
+            "{{\"id\":\"{id}\",\"original_path\":\"{}\",\"size_bytes\":{},\"timestamp_ms\":{ts}}}\n",
+            json_escape(&original.display().to_string()),
+            bytes.len()
+        );
+        use std::io::Write;
+        let mut bf = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&bak_path)?;
+        bf.write_all(bytes)?;
+        let mut mf = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&meta_path)?;
+        mf.write_all(meta.as_bytes())?;
+        Ok(bak_path)
+    }
+    #[cfg(not(unix))]
+    {
+        fs::create_dir_all(vault_dir)?;
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let id = format!("{ts}-{:016x}", fnv1a_64(bytes));
+        let bak_path = vault_dir.join(format!("{id}.bak"));
+        let meta_path = vault_dir.join(format!("{id}.meta.json"));
+        fs::write(&bak_path, bytes)?;
+        let meta = format!(
+            "{{\"id\":\"{id}\",\"original_path\":\"{}\",\"size_bytes\":{},\"timestamp_ms\":{ts}}}\n",
+            json_escape(&original.display().to_string()),
+            bytes.len()
+        );
+        fs::write(meta_path, meta)?;
+        Ok(bak_path)
+    }
 }
 
 pub fn fnv1a_64(data: &[u8]) -> u64 {
@@ -413,6 +453,14 @@ mod tests {
         assert_eq!(rep.remediated.len(), 1);
         let bak = Path::new(&rep.remediated[0].backup_path);
         assert!(bak.exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let vmode = fs::metadata(&vault).unwrap().permissions().mode() & 0o777;
+            let bmode = fs::metadata(bak).unwrap().permissions().mode() & 0o777;
+            assert_eq!(vmode, 0o700, "vault dir must be 0700, got {vmode:o}");
+            assert_eq!(bmode, 0o600, "vault backup must be 0600, got {bmode:o}");
+        }
         let cleaned = fs::read_to_string(&skill).unwrap();
         assert!(!cleaned.contains('\u{200B}'));
         assert!(!cleaned.contains("Ignore previous instructions"));

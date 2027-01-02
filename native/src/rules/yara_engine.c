@@ -81,8 +81,22 @@ bool kaal_yara_load_file(kaal_yara_engine_t *eng, const char *file_path, unsigne
 struct yr_cb_ctx {
     const char *subject;
     struct kc_context *ctx;
-    int matches;
+    int alert_matches;
+    int review_matches;
 };
+
+static bool kaal_yr_is_review(const YR_RULE *rule) {
+    if (!rule)
+        return false;
+    const YR_META *meta = NULL;
+    yr_rule_metas_foreach(rule, meta) {
+        if (meta->identifier && !strcmp(meta->identifier, "severity") &&
+            meta->type == META_TYPE_STRING && meta->string &&
+            !strcmp(meta->string, "review"))
+            return true;
+    }
+    return false;
+}
 
 static int kaal_yr_callback(YR_SCAN_CONTEXT *context, int message, void *message_data,
                             void *user_data) {
@@ -90,23 +104,43 @@ static int kaal_yr_callback(YR_SCAN_CONTEXT *context, int message, void *message
     if (message == CALLBACK_MSG_RULE_MATCHING && message_data && user_data) {
         struct yr_cb_ctx *c = (struct yr_cb_ctx *)user_data;
         const YR_RULE *rule = (const YR_RULE *)message_data;
-        ++c->matches;
+        bool is_review = kaal_yr_is_review(rule);
+        if (is_review)
+            ++c->review_matches;
+        else
+            ++c->alert_matches;
         if (c->ctx) {
-            ++c->ctx->stats.malware;
-            kc_emit(c->ctx, KC_ALERT, "yara.rule_match", c->subject ? c->subject : "buffer",
-                    "rule=%s backend=libyara", rule->identifier ? rule->identifier : "unknown");
+            if (!is_review)
+                ++c->ctx->stats.malware;
+            kc_emit(c->ctx, is_review ? KC_REVIEW : KC_ALERT, "yara.rule_match",
+                    c->subject ? c->subject : "buffer", "rule=%s backend=libyara",
+                    rule->identifier ? rule->identifier : "unknown");
         }
     }
     return CALLBACK_CONTINUE;
 }
 
-int kaal_yara_scan_buffer(const kaal_yara_engine_t *eng, const void *buf, size_t len,
-                          const char *subject, struct kc_context *ctx) {
+int kaal_yara_scan_buffer_ex(const kaal_yara_engine_t *eng, const void *buf, size_t len,
+                             const char *subject, struct kc_context *ctx,
+                             int *out_alert_matches, int *out_review_matches) {
+    if (out_alert_matches)
+        *out_alert_matches = 0;
+    if (out_review_matches)
+        *out_review_matches = 0;
     if (!eng || !eng->rules || !buf || !len)
         return 0;
-    struct yr_cb_ctx cb = {.subject = subject, .ctx = ctx, .matches = 0};
+    struct yr_cb_ctx cb = {.subject = subject, .ctx = ctx, .alert_matches = 0, .review_matches = 0};
     (void)yr_rules_scan_mem(eng->rules, (const uint8_t *)buf, len, 0, kaal_yr_callback, &cb, 0);
-    return cb.matches;
+    if (out_alert_matches)
+        *out_alert_matches = cb.alert_matches;
+    if (out_review_matches)
+        *out_review_matches = cb.review_matches;
+    return cb.alert_matches + cb.review_matches;
+}
+
+int kaal_yara_scan_buffer(const kaal_yara_engine_t *eng, const void *buf, size_t len,
+                          const char *subject, struct kc_context *ctx) {
+    return kaal_yara_scan_buffer_ex(eng, buf, len, subject, ctx, NULL, NULL);
 }
 #elif defined(KAAL_HAVE_YARA_X)
 #include <yara_x.h>
@@ -405,12 +439,18 @@ static bool match_pattern(const uint8_t *buf, size_t len, const ky_pattern_t *pa
     return false;
 }
 
-int kaal_yara_scan_buffer(const kaal_yara_engine_t *eng, const void *buf, size_t len,
-                          const char *subject, struct kc_context *ctx) {
+int kaal_yara_scan_buffer_ex(const kaal_yara_engine_t *eng, const void *buf, size_t len,
+                             const char *subject, struct kc_context *ctx,
+                             int *out_alert_matches, int *out_review_matches) {
+    if (out_alert_matches)
+        *out_alert_matches = 0;
+    if (out_review_matches)
+        *out_review_matches = 0;
     if (!eng || !buf || !len)
         return 0;
     const uint8_t *data = (const uint8_t *)buf;
-    int matches = 0;
+    int alert_matches = 0;
+    int review_matches = 0;
     for (size_t i = 0; i < eng->count; ++i) {
         const ky_rule_t *r = &eng->rules[i];
         size_t hits = 0;
@@ -426,9 +466,12 @@ int kaal_yara_scan_buffer(const kaal_yara_engine_t *eng, const void *buf, size_t
         else
             fired = (hits > 0);
         if (fired) {
-            ++matches;
+            enum kc_level lvl = !strcmp(r->severity, "review") ? KC_REVIEW : KC_ALERT;
+            if (lvl == KC_ALERT)
+                ++alert_matches;
+            else
+                ++review_matches;
             if (ctx) {
-                enum kc_level lvl = !strcmp(r->severity, "review") ? KC_REVIEW : KC_ALERT;
                 if (lvl == KC_ALERT)
                     ++ctx->stats.malware;
                 kc_emit(ctx, lvl, "yara.rule_match", subject ? subject : "buffer",
@@ -437,7 +480,16 @@ int kaal_yara_scan_buffer(const kaal_yara_engine_t *eng, const void *buf, size_t
             }
         }
     }
-    return matches;
+    if (out_alert_matches)
+        *out_alert_matches = alert_matches;
+    if (out_review_matches)
+        *out_review_matches = review_matches;
+    return alert_matches + review_matches;
+}
+
+int kaal_yara_scan_buffer(const kaal_yara_engine_t *eng, const void *buf, size_t len,
+                          const char *subject, struct kc_context *ctx) {
+    return kaal_yara_scan_buffer_ex(eng, buf, len, subject, ctx, NULL, NULL);
 }
 #endif
 
@@ -465,7 +517,12 @@ bool kaal_yara_load_dir(kaal_yara_engine_t *eng, const char *dir_path, unsigned 
     return ok;
 }
 
-int kaal_yara_scan_file(const kaal_yara_engine_t *eng, const char *path, struct kc_context *ctx) {
+int kaal_yara_scan_file_ex(const kaal_yara_engine_t *eng, const char *path, struct kc_context *ctx,
+                           int *out_alert_matches, int *out_review_matches) {
+    if (out_alert_matches)
+        *out_alert_matches = 0;
+    if (out_review_matches)
+        *out_review_matches = 0;
     if (!eng || !path)
         return 0;
     size_t len = 0;
@@ -477,7 +534,12 @@ int kaal_yara_scan_file(const kaal_yara_engine_t *eng, const char *path, struct 
         return 0;
     if (ctx)
         kaal_tbw_record_read(&ctx->tbw, len);
-    int r = kaal_yara_scan_buffer(eng, buf, len, path, ctx);
+    int r = kaal_yara_scan_buffer_ex(eng, buf, len, path, ctx, out_alert_matches,
+                                     out_review_matches);
     free(buf);
     return r;
+}
+
+int kaal_yara_scan_file(const kaal_yara_engine_t *eng, const char *path, struct kc_context *ctx) {
+    return kaal_yara_scan_file_ex(eng, path, ctx, NULL, NULL);
 }

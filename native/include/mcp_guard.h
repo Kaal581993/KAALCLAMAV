@@ -95,12 +95,24 @@ bool kaal_mcp_quarantine_path(const char *state_dir, const char *server_name,
                               kaal_tbw_tracker_t *tbw, mcp_quarantine_record_t *out_rec,
                               char *err, size_t err_sz);
 
+/* Restore a quarantined MCP directory (or delegated regular file) back to its original path
+ * (or `restore_to` if non-empty), restoring directory permissions safely. */
+bool kaal_mcp_restore_quarantined(const char *state_dir, const char *id, const char *restore_to,
+                                  kaal_tbw_tracker_t *tbw, char *err, size_t err_sz);
+
 /* Back up config to `<config_path>.bak` and cleanly prune `server_name` while preserving JSON. */
 bool kaal_mcp_prune_config_server(const char *config_path, const char *server_name,
                                   kaal_tbw_tracker_t *tbw, char *backup_out, size_t backup_sz,
                                   char *err, size_t err_sz);
 
-/* Full removal workflow: optional PGID kill, optional quarantine, and config sanitization. */
+/* Full removal workflow: optional PGID kill, safe optional quarantine, and config sanitization.
+ * Only quarantines `explicit_target` (if provided) or an unambiguous non-runner regular-file
+ * `command` — never auto-quarantines argument directories (e.g. `server-filesystem /proj`). */
+bool kaal_mcp_remove_server_ex(const char *state_dir, const char *config_path,
+                               const char *home_dir, const char *server_name, bool quarantine,
+                               const char *explicit_target, uint64_t pgid,
+                               kaal_tbw_tracker_t *tbw, char *err, size_t err_sz);
+
 bool kaal_mcp_remove_server(const char *state_dir, const char *config_path,
                             const char *home_dir, const char *server_name,
                             bool quarantine, uint64_t pgid, kaal_tbw_tracker_t *tbw,
