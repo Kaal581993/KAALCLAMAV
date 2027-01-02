@@ -160,9 +160,22 @@ void kaal_plat_check_hidden_pids(struct kc_context *ctx) {
                 if (!strncmp(entry, "LD_PRELOAD=", 11) || !strncmp(entry, "LD_AUDIT=", 9)) {
                     char subj[128];
                     snprintf(subj, sizeof(subj), "pid=%.32s", e->d_name);
-                    kc_emit_once(ctx, KC_REVIEW, "process.ld_preload_env", subj,
-                                 "Dynamic linker override %s detected in process environment.",
-                                 entry);
+                    bool is_benign_stdbuf =
+                        !strcmp(entry, "LD_PRELOAD=/usr/lib/coreutils/libstdbuf.so") ||
+                        !strcmp(entry, "LD_PRELOAD=/usr/libexec/coreutils/libstdbuf.so") ||
+                        (!strncmp(entry, "LD_PRELOAD=/usr/lib/", 20) &&
+                         strstr(entry, "/libstdbuf.so") != NULL);
+                    if (is_benign_stdbuf) {
+                        kc_emit_once(
+                            ctx, KC_INFO, "process.ld_preload_benign", subj,
+                            "Standard GNU coreutils %s helper detected (used to stream output "
+                            "immediately, e.g. by libinput-gestures).",
+                            entry);
+                    } else {
+                        kc_emit_once(ctx, KC_REVIEW, "process.ld_preload_env", subj,
+                                     "Dynamic linker override %s detected in process environment.",
+                                     entry);
+                    }
                 }
                 off += slen + 1;
             }

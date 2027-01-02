@@ -379,18 +379,35 @@ QWidget *MainWindow::buildAlertsQuarantinePage() {
     title->setStyleSheet("font-size:20px; font-weight:700;");
     lay->addWidget(title);
 
-    lay->addWidget(new QLabel("Recent Security Findings & Kernel Events:"));
+    lay->addWidget(new QLabel("Security Alerts & Reviews (separate from permission limits):"));
     m_alertsTable = new QTableWidget(0, 4);
-    m_alertsTable->setHorizontalHeaderLabels({"Level", "Code", "Subject", "Detail"});
+    m_alertsTable->setHorizontalHeaderLabels({"Severity", "Plain Summary", "Target", "Recommended Action"});
     m_alertsTable->horizontalHeader()->setStretchLastSection(true);
+    m_alertsTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    m_alertsTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+    m_alertsTable->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
     m_alertsTable->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_alertsTable->setSelectionMode(QAbstractItemView::SingleSelection);
     m_alertsTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    connect(m_alertsTable, &QTableWidget::currentCellChanged, this,
+            [this](int, int, int, int) { updateSelectedAlertExplanation(); });
     auto *delAlertShortcut =
         new QShortcut(QKeySequence::Delete, m_alertsTable, nullptr, nullptr,
                       Qt::WidgetWithChildrenShortcut);
     connect(delAlertShortcut, &QShortcut::activated, this, &MainWindow::dismissSelectedAlert);
-    lay->addWidget(m_alertsTable, 1);
+    lay->addWidget(m_alertsTable, 2);
+
+    auto *explainBox = new QGroupBox("Plain-English Details for Selected Alert");
+    auto *expLay = new QVBoxLayout(explainBox);
+    m_alertExplainTitle = new QLabel("Select an alert above to see what it means and what to do.");
+    m_alertExplainTitle->setStyleSheet("font-weight:700; color:#79c0ff;");
+    m_alertExplainTitle->setWordWrap(true);
+    m_alertExplainBody = new QLabel("");
+    m_alertExplainBody->setStyleSheet("color:#c9d1d9; line-height:1.4;");
+    m_alertExplainBody->setWordWrap(true);
+    expLay->addWidget(m_alertExplainTitle);
+    expLay->addWidget(m_alertExplainBody);
+    lay->addWidget(explainBox);
 
     auto *aBtns = new QHBoxLayout();
     auto *dismissBtn = new QPushButton("Dismiss Selected Alert");
@@ -404,6 +421,23 @@ QWidget *MainWindow::buildAlertsQuarantinePage() {
     aBtns->addWidget(exportBtn);
     aBtns->addStretch();
     lay->addLayout(aBtns);
+
+    auto *covHdr = new QHBoxLayout();
+    covHdr->addWidget(new QLabel("Coverage & Permission Limits (informational — not threats):"));
+    covHdr->addStretch();
+    auto *clearCovBtn = new QPushButton("Clear Coverage Notes");
+    connect(clearCovBtn, &QPushButton::clicked, this, &MainWindow::clearCoverageGaps);
+    covHdr->addWidget(clearCovBtn);
+    lay->addLayout(covHdr);
+    m_coverageTable = new QTableWidget(0, 3);
+    m_coverageTable->setHorizontalHeaderLabels({"Note", "Target", "Why It Appeared"});
+    m_coverageTable->horizontalHeader()->setStretchLastSection(true);
+    m_coverageTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    m_coverageTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    m_coverageTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_coverageTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_coverageTable->setMaximumHeight(130);
+    lay->addWidget(m_coverageTable, 1);
 
     lay->addWidget(new QLabel("Quarantine Vault (XOR-Sealed & Non-Executable; Opt-In):"));
     m_quarantineTable = new QTableWidget(0, 4);
@@ -583,16 +617,57 @@ void MainWindow::refreshStatus() {
         if (sig != m_lastAlertsSignature) {
             int prevRow = m_alertsTable->currentRow();
             m_lastAlertsSignature = sig;
+            m_alertsCache = arr;
             m_alertsTable->setRowCount(arr.size());
             for (int i = 0; i < arr.size(); ++i) {
                 QJsonObject it = arr[i].toObject();
-                m_alertsTable->setItem(i, 0, new QTableWidgetItem(it["level"].toString()));
-                m_alertsTable->setItem(i, 1, new QTableWidgetItem(it["code"].toString()));
+                QString lvl = it["level"].toString();
+                QString sum = it["summary"].toString();
+                if (sum.isEmpty())
+                    sum = it["code"].toString();
+                QString act = it["action"].toString();
+                if (act.isEmpty())
+                    act = (lvl == "alert") ? "Investigate now" : "Verify provenance";
+
+                auto *lvlItem = new QTableWidgetItem(lvl == "alert" ? "ALERT" : "Review");
+                lvlItem->setForeground(lvl == "alert" ? QColor("#ff7b72") : QColor("#d29922"));
+                auto *actItem = new QTableWidgetItem(act);
+                if (act.contains("Safe to dismiss"))
+                    actItem->setForeground(QColor("#3fb950"));
+                else if (act.contains("Investigate"))
+                    actItem->setForeground(QColor("#ff7b72"));
+                else
+                    actItem->setForeground(QColor("#d29922"));
+
+                m_alertsTable->setItem(i, 0, lvlItem);
+                m_alertsTable->setItem(i, 1, new QTableWidgetItem(sum));
                 m_alertsTable->setItem(i, 2, new QTableWidgetItem(it["subject"].toString()));
-                m_alertsTable->setItem(i, 3, new QTableWidgetItem(it["detail"].toString()));
+                m_alertsTable->setItem(i, 3, actItem);
             }
             if (prevRow >= 0 && prevRow < arr.size())
                 m_alertsTable->selectRow(prevRow);
+            else if (arr.size() > 0)
+                m_alertsTable->selectRow(0);
+            updateSelectedAlertExplanation();
+        }
+
+        QJsonArray gaps = aresp["coverage_gaps"].toArray();
+        QString gsig = QString::fromUtf8(QJsonDocument(gaps).toJson(QJsonDocument::Compact));
+        if (m_coverageTable && gsig != m_lastGapsSignature) {
+            m_lastGapsSignature = gsig;
+            m_coverageTable->setRowCount(gaps.size());
+            for (int i = 0; i < gaps.size(); ++i) {
+                QJsonObject g = gaps[i].toObject();
+                QString sum = g["summary"].toString();
+                if (sum.isEmpty())
+                    sum = g["code"].toString();
+                QString why = g["why"].toString();
+                if (why.isEmpty())
+                    why = g["detail"].toString();
+                m_coverageTable->setItem(i, 0, new QTableWidgetItem(sum));
+                m_coverageTable->setItem(i, 1, new QTableWidgetItem(g["subject"].toString()));
+                m_coverageTable->setItem(i, 2, new QTableWidgetItem(why));
+            }
         }
     }
 }
@@ -756,14 +831,35 @@ void MainWindow::openSendLogsDialog() {
     dlg.exec();
 }
 
+void MainWindow::updateSelectedAlertExplanation() {
+    if (!m_alertExplainTitle || !m_alertExplainBody)
+        return;
+    int row = m_alertsTable ? m_alertsTable->currentRow() : -1;
+    if (row < 0 || row >= m_alertsCache.size()) {
+        m_alertExplainTitle->setText("Select an alert above to see what it means and what to do.");
+        m_alertExplainBody->setText("");
+        return;
+    }
+    QJsonObject it = m_alertsCache[row].toObject();
+    QString sum = it["summary"].toString(it["code"].toString());
+    QString act = it["action"].toString("Verify provenance");
+    QString why = it["why"].toString();
+    QString det = it["detail"].toString();
+    QString code = it["code"].toString();
+    m_alertExplainTitle->setText(QString("%1  —  %2").arg(sum, act));
+    m_alertExplainBody->setText(
+        QString("Why this appeared: %1\nTechnical details (%2): %3").arg(why, code, det));
+}
+
 void MainWindow::dismissSelectedAlert() {
     int row = m_alertsTable->currentRow();
     if (row < 0) {
         QMessageBox::information(this, "No Alert Selected",
-                                 "Select a row in the Recent Security Findings table first.");
+                                 "Select a row in the Security Alerts & Reviews table first.");
         return;
     }
-    QString code = m_alertsTable->item(row, 1) ? m_alertsTable->item(row, 1)->text() : "";
+    QString code = (row < m_alertsCache.size()) ? m_alertsCache[row].toObject()["code"].toString()
+                                                : "";
     QJsonObject r = m_ipc.callSync("alerts.dismiss", QJsonObject{{"index", row}}, 1500);
     if (!r["ok"].toBool()) {
         QMessageBox::warning(this, "Dismiss Failed",
@@ -772,6 +868,20 @@ void MainWindow::dismissSelectedAlert() {
     }
     appendLog("Dismissed alert: " + code);
     m_lastAlertsSignature.clear();
+    refreshStatus();
+}
+
+void MainWindow::clearCoverageGaps() {
+    if (!m_coverageTable || m_coverageTable->rowCount() == 0)
+        return;
+    QJsonObject r = m_ipc.callSync("coverage.clear", {}, 1500);
+    if (!r["ok"].toBool()) {
+        QMessageBox::warning(this, "Clear Failed",
+                             "Could not clear coverage notes: " + r["error"].toString());
+        return;
+    }
+    m_lastGapsSignature.clear();
+    appendLog("Cleared coverage/permission notes.");
     refreshStatus();
 }
 
@@ -856,12 +966,11 @@ void MainWindow::deleteSelectedQuarantine() {
 void MainWindow::saveSettings() {
     QJsonObject params{{"quarantine_on_match", m_chkQuarantineOnMatch->isChecked()},
                        {"update_interval", m_spinUpdateHours->value() * 3600}};
-    if (m_editManifestUrl)
-        params["manifest_url"] = m_editManifestUrl->text().trimmed();
-    if (m_editPubkeyHex)
-        params["pubkey"] = m_editPubkeyHex->text().trimmed();
     QJsonObject r = m_ipc.callSync("config.set", params, 1000);
-    appendLog(r["ok"].toBool() ? "Settings applied."
+    QString note = (m_editManifestUrl && !m_editManifestUrl->text().trimmed().isEmpty())
+                       ? " (Custom feed URL/key apply directly when running the Updater.)"
+                       : "";
+    appendLog(r["ok"].toBool() ? "Settings applied." + note
                                : "Settings save failed: " + r["error"].toString());
     refreshStatus();
 }

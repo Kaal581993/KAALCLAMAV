@@ -5,7 +5,7 @@
 ## Project Facts
 - Repository: https://github.com/Kaal581993/KAAL_SHANI_Security_Agent
 - Documentation SPA: https://kaal581993.github.io/KAALCLAMAV/
-- Version: 2.2.0
+- Version: 2.2.1
 - License: GNU GPL-2.0-or-later (with OpenSSL linking exception)
 - Language: Rust (MSRV 1.85, edition 2021 across both `crates/*` and `rust/*`) + C17 (+ optional Qt6 C++ desktop UI `kaal-security-agent-ui`; zero Python)
 - Standalone mode: `-DENABLE_CLAMAV=OFF` runs with zero external signature DB dependency

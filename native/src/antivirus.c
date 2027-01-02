@@ -509,6 +509,50 @@ struct scan_walk {
     bool exhausted;
     pthread_mutex_t lock;
 };
+static bool is_kaal_self_binary(const char *path) {
+    if (!path || !*path)
+        return false;
+    const char *base = strrchr(path, '/');
+#ifdef _WIN32
+    const char *bslash = strrchr(path, '\\');
+    if (bslash && (!base || bslash > base))
+        base = bslash;
+#endif
+    base = base ? base + 1 : path;
+    static const char *const self_names[] = {
+        "kaal-security-agent",
+        "kaal-security-agent-ui",
+        "kaal-updater",
+        "kaal-shani",
+        "shani-mcp-proxy",
+        "shani-netguard",
+        "shani-hwshield",
+        "kaalclamav",
+        "KaalClam",
+        "kaalclamav-ui",
+        "test_kaalclam",
+        "test_mcp_guard",
+        "kaal-security-agent.exe",
+        "kaal-security-agent-ui.exe",
+        "kaal-updater.exe",
+        "kaal-shani.exe",
+        "shani-mcp-proxy.exe",
+        "shani-netguard.exe",
+        "shani-hwshield.exe",
+    };
+    for (size_t i = 0; i < sizeof(self_names) / sizeof(self_names[0]); ++i) {
+        if (!strcmp(base, self_names[i]))
+            return true;
+    }
+#ifdef __linux__
+    char self_real[PATH_MAX], cand_real[PATH_MAX];
+    if (realpath("/proc/self/exe", self_real) && realpath(path, cand_real) &&
+        !strcmp(self_real, cand_real))
+        return true;
+#endif
+    return false;
+}
+
 static void scan_fd(struct scan_walk *w, int fd, const char *path) {
     struct kc_context *c = w->c;
     struct stat before, after;
@@ -598,13 +642,17 @@ static void scan_fd(struct scan_walk *w, int fd, const char *path) {
 #endif
     if (classification == KC_SCAN_MATCH && !sc.matches)
         record_alert(&sc, signature ? signature : "Unnamed.ClamAV.Match");
-    if (w->yara) {
+    if (w->yara && !is_kaal_self_binary(path)) {
         int yara_alerts = 0, yara_reviews = 0;
         (void)kaal_yara_scan_file_ex(w->yara, path, c, &yara_alerts, &yara_reviews);
         /* Only alert-severity YARA matches may trigger quarantine-on-match; review hits
          * (e.g. `import pynput.keyboard`) remain advisory KC_REVIEW findings. */
         if (yara_alerts > 0)
             sc.matches += (unsigned)yara_alerts;
+    } else if (w->yara && is_kaal_self_binary(path)) {
+        kc_emit(c, KC_INFO, "av.self_binary_skipped", path,
+                "Skipped YARA string rules on KAAL-SHANI's own binary (it embeds detection "
+                "signatures); ClamAV signature check still ran.");
     }
     if (sc.matches && c->cfg.quarantine_on_match && strncmp(path, "/proc/", 6) != 0) {
         kaal_quarantine_entry_t qe;

@@ -1,5 +1,5 @@
 Name:           kaalclamav
-Version:        2.2.0
+Version:        2.2.1
 Release:        1%{?dist}
 Summary:        Cross-platform C17 antivirus, kernel/eBPF monitor, and agentic threat suite
 License:        GPL-2.0-or-later

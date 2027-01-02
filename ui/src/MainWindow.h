@@ -3,6 +3,8 @@
 
 #include "IpcClient.h"
 #include <QCheckBox>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -29,6 +31,8 @@ private slots:
     void openSendLogsDialog();
     void dismissSelectedAlert();
     void clearAllAlerts();
+    void clearCoverageGaps();
+    void updateSelectedAlertExplanation();
     void refreshQuarantine();
     void restoreSelectedQuarantine();
     void deleteSelectedQuarantine();
@@ -50,6 +54,8 @@ private:
     QProcess *m_updaterProc = nullptr;
     QString m_updaterOutputBuf;
     QString m_lastAlertsSignature;
+    QString m_lastGapsSignature;
+    QJsonArray m_alertsCache;
     bool m_scanEverStarted = false;
     QStringList m_sessionLogs;
 
@@ -77,6 +83,9 @@ private:
 
     /* Alerts & Quarantine widgets */
     QTableWidget *m_alertsTable = nullptr;
+    QLabel *m_alertExplainTitle = nullptr;
+    QLabel *m_alertExplainBody = nullptr;
+    QTableWidget *m_coverageTable = nullptr;
     QTableWidget *m_quarantineTable = nullptr;
 
     /* Updater & Settings widgets */

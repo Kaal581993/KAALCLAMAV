@@ -24,6 +24,7 @@
 #endif
 
 #define MAX_RING_ALERTS 128
+#define MAX_RING_GAPS 64
 
 struct ipc_alert_item {
     uint64_t time_unix_ms;
@@ -42,15 +43,20 @@ struct daemon_ipc_state {
     kaal_ioc_store_t iocs;
     pid_t worker;
     int worker_fd;
+    off_t worker_report_offset;
     bool scan_running;
     char active_scan_mode[32];
     uint64_t last_update_unix;
     char last_update_status[512];
     char feed_manifest_url[1024];
     char feed_pubkey_hex[65];
+    /* Security findings (`alert` + `review`) kept separate from visibility limits (`unavailable`). */
     struct ipc_alert_item alerts[MAX_RING_ALERTS];
     size_t alert_head;
     size_t alert_count;
+    struct ipc_alert_item gaps[MAX_RING_GAPS];
+    size_t gap_head;
+    size_t gap_count;
 };
 
 static void stop_handler(int signal_number) {
@@ -700,38 +706,214 @@ static bool reap_worker(struct kc_context *c, pid_t *pid, int *readfd) {
     return true;
 }
 
-static void on_emit_ring(enum kc_level level, const char *code, const char *subject,
-                         const char *detail, void *user_data) {
-    struct daemon_ipc_state *st = (struct daemon_ipc_state *)user_data;
-    if (!st || level == KC_INFO)
-        return;
+static void explain_alert_human(const char *code, const char *level, const char *subject,
+                                const char *detail, const char **out_summary,
+                                const char **out_why, const char **out_action) {
+    (void)subject;
+    if (!code)
+        code = "";
+    if (!level)
+        level = "";
+    if (!detail)
+        detail = "";
+
+    if (!strcmp(code, "process.execution_metadata")) {
+        *out_summary = "Desktop app maps runnable memory at runtime";
+        *out_why = "Apps with built-in browsers, script engines, or graphics runtimes (like "
+                   "Telegram, Zed, Chrome, or Slack) routinely do this for speed. Malware can "
+                   "use a similar trick, so we flag it as a provenance check.";
+        *out_action = "Safe to dismiss if you recognize the app";
+    } else if (!strcmp(code, "input.write_handle")) {
+        *out_summary = "Program has open access to a mouse, keyboard, or touchpad device";
+        *out_why = (strstr(detail, "libinput-debug-events") || strstr(detail, "libinput-gestures"))
+                       ? "This is a standard touchpad gesture helper reading your laptop trackpad."
+                       : "Desktop compositors, gesture tools, and accessibility helpers need input "
+                         "access; unexpected background tools should be verified.";
+        *out_action = strstr(detail, "libinput") ? "Safe to dismiss" : "Verify provenance";
+    } else if (!strcmp(code, "process.ld_preload_env")) {
+        *out_summary = "Program started with a library preload override";
+        *out_why = strstr(detail, "libstdbuf.so")
+                       ? "GNU coreutils uses libstdbuf.so to stream output line-by-line (commonly "
+                         "used by libinput-gestures). Not a threat."
+                       : "Custom LD_PRELOAD/LD_AUDIT libraries can intercept calls inside a process. "
+                         "Check where the library file lives and which app launched it.";
+        *out_action = strstr(detail, "libstdbuf.so") ? "Safe to dismiss" : "Verify provenance";
+    } else if (!strcmp(code, "network.other_namespace")) {
+        *out_summary = "Isolated app/container network couldn't be inspected";
+        *out_why = "Browsers (Chrome sandboxes) and containers place processes in separate network "
+                   "namespaces. This is a visibility note, not a threat.";
+        *out_action = "No action needed (coverage note)";
+    } else if (!strcmp(code, "process.partial_permissions")) {
+        *out_summary = "Some system process details were blocked by user permissions";
+        *out_why = "Running without administrator/root access prevents inspecting other users' or "
+                   "system processes. This is normal for a standard user scan.";
+        *out_action = "No action needed (coverage note)";
+    } else if (!strcmp(code, "kernel.bpf_inventory_unavailable")) {
+        *out_summary = "Could not list loaded kernel eBPF programs";
+        *out_why = "Reading loaded eBPF programs requires administrator/CAP_BPF privileges. It does "
+                   "not mean anything malicious is loaded.";
+        *out_action = "No action needed (coverage note)";
+    } else if (!strcmp(code, "watch.fanotify_unavailable") || !strcmp(code, "watch.ebpf_privilege")) {
+        *out_summary = "Advanced kernel monitoring unavailable without root";
+        *out_why = "Linux requires root/CAP_SYS_ADMIN/CAP_BPF for fanotify and eBPF tracepoints. "
+                   "The agent automatically fell back to standard unprivileged file watching.";
+        *out_action = "No action needed (coverage note)";
+    } else if (!strcmp(code, "av.scan_limit") || !strcmp(code, "av.total_scope_limit")) {
+        *out_summary = "File or scan budget limit reached before finishing";
+        *out_why = "Large binaries or total scan-size limits stop the scanner early to protect disk "
+                   "wear and speed. This is incomplete coverage, not a malware detection.";
+        *out_action = "No action needed (coverage note)";
+    } else if (!strcmp(code, "yara.rule_match")) {
+        if (!strcmp(level, "review")) {
+            *out_summary = "Suspicious keyword matched an advisory rule";
+            *out_why = "Rule-based text/pattern matching can trigger on legitimate developer, "
+                       "AI, or automation libraries. Check whether you recognize the file.";
+            *out_action = "Verify provenance";
+        } else {
+            *out_summary = "High-confidence pattern match — inspect this file";
+            *out_why = "Multiple threat-indicator strings matched this file. Note: AI or security "
+                       "tools that embed prompt-safety phrases can occasionally false-positive.";
+            *out_action = "Investigate now";
+        }
+    } else if (!strcmp(code, "av.signature_match") || !strcmp(code, "quarantine.sealed")) {
+        *out_summary = "Known malware signature matched";
+        *out_why = "The signature engine matched a known malicious pattern. Review the file path "
+                   "and restore from quarantine only if you are certain it is a false positive.";
+        *out_action = "Investigate now";
+    } else if (!strncmp(code, "mcp.", 4)) {
+        *out_summary = "MCP / AI tool safety warning";
+        *out_why = "An AI assistant tool configuration or runner triggered a safety rule "
+                   "(workspace escape, sensitive file access, or suspicious hook).";
+        *out_action = !strcmp(level, "alert") ? "Investigate now" : "Verify provenance";
+    } else if (!strcmp(level, "unavailable")) {
+        *out_summary = "Visibility limit (not a threat)";
+        *out_why = "The agent could not inspect this item due to OS permissions or scan limits.";
+        *out_action = "No action needed (coverage note)";
+    } else if (!strcmp(level, "alert")) {
+        *out_summary = "Security alert — review recommended";
+        *out_why = "An indicator crossed the alert threshold during inspection.";
+        *out_action = "Investigate now";
+    } else {
+        *out_summary = "Informational review item";
+        *out_why = "Something unusual was noted for human review; not proof of malware.";
+        *out_action = "Verify provenance";
+    }
+}
+
+static void push_ring_item(struct ipc_alert_item *ring, size_t cap, size_t *head, size_t *count,
+                           enum kc_level level, uint64_t ts_ms, const char *code,
+                           const char *subject, const char *detail, kaal_ipc_server_t *srv,
+                           bool broadcast) {
     static const char *lnames[] = {"info", "review", "alert", "unavailable"};
-    struct ipc_alert_item *slot = &st->alerts[st->alert_head];
-    st->alert_head = (st->alert_head + 1) % MAX_RING_ALERTS;
-    if (st->alert_count < MAX_RING_ALERTS)
-        ++st->alert_count;
-    slot->time_unix_ms = (uint64_t)time(NULL) * 1000ULL;
+    /* Never let a `review` item overwrite an existing `alert` slot if the ring is full. */
+    size_t write_idx = *head;
+    if (*count == cap && level == KC_REVIEW) {
+        bool found = false;
+        for (size_t i = 0; i < cap; ++i) {
+            size_t idx = (*head + i) % cap;
+            if (strcmp(ring[idx].level, "alert") != 0) {
+                write_idx = idx;
+                found = true;
+                break;
+            }
+        }
+        if (!found)
+            return;
+    } else {
+        *head = (*head + 1) % cap;
+        if (*count < cap)
+            ++(*count);
+    }
+    struct ipc_alert_item *slot = &ring[write_idx];
+    slot->time_unix_ms = ts_ms ? ts_ms : (uint64_t)time(NULL) * 1000ULL;
     snprintf(slot->level, sizeof(slot->level), "%s", lnames[level]);
     snprintf(slot->code, sizeof(slot->code), "%s", code ? code : "");
     snprintf(slot->subject, sizeof(slot->subject), "%s", subject ? subject : "");
     snprintf(slot->detail, sizeof(slot->detail), "%s", detail ? detail : "");
 
-    if (st->srv) {
+    if (broadcast && srv) {
+        const char *sum = "", *why = "", *act = "";
+        explain_alert_human(slot->code, slot->level, slot->subject, slot->detail, &sum, &why, &act);
         char *ec = kc_json_escape(slot->code);
         char *es = kc_json_escape(slot->subject);
         char *ed = kc_json_escape(slot->detail);
+        char *esum = kc_json_escape(sum);
+        char *eact = kc_json_escape(act);
         char *notif = NULL;
         if (asprintf(&notif,
                      "{\"event\":\"alert.new\",\"level\":\"%s\",\"code\":\"%s\","
-                     "\"subject\":\"%s\",\"detail\":\"%s\"}",
-                     slot->level, ec ? ec : "", es ? es : "", ed ? ed : "") > 0) {
-            kaal_ipc_server_broadcast(st->srv, notif);
+                     "\"subject\":\"%s\",\"detail\":\"%s\",\"summary\":\"%s\",\"action\":\"%s\"}",
+                     slot->level, ec ? ec : "", es ? es : "", ed ? ed : "", esum ? esum : "",
+                     eact ? eact : "") > 0) {
+            kaal_ipc_server_broadcast(srv, notif);
             free(notif);
         }
         free(ec);
         free(es);
         free(ed);
+        free(esum);
+        free(eact);
     }
+}
+
+static void on_emit_ring(enum kc_level level, const char *code, const char *subject,
+                         const char *detail, void *user_data) {
+    struct daemon_ipc_state *st = (struct daemon_ipc_state *)user_data;
+    if (!st || level == KC_INFO)
+        return;
+    if (level == KC_GAP) {
+        push_ring_item(st->gaps, MAX_RING_GAPS, &st->gap_head, &st->gap_count, level, 0, code,
+                       subject, detail, st->srv, false);
+        return;
+    }
+    push_ring_item(st->alerts, MAX_RING_ALERTS, &st->alert_head, &st->alert_count, level, 0, code,
+                   subject, detail, st->srv, true);
+}
+
+/* Replay alert/review/gap lines appended by the forked scan worker into the parent's IPC rings
+ * so the UI never shows `malware: N` while leaving the Alerts table empty. */
+static void replay_worker_report_findings(struct daemon_ipc_state *st) {
+    if (!st || !st->ctx || !st->ctx->cfg.report[0])
+        return;
+    int fd = open(st->ctx->cfg.report, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0)
+        return;
+    if (st->worker_report_offset > 0)
+        (void)lseek(fd, st->worker_report_offset, SEEK_SET);
+    FILE *fp = fdopen(fd, "r");
+    if (!fp) {
+        close(fd);
+        return;
+    }
+    char *line = NULL;
+    size_t lcap = 0;
+    ssize_t llen;
+    while ((llen = getline(&line, &lcap, fp)) > 0) {
+        kaal_json_t *obj = kaal_json_parse(line, (size_t)llen);
+        if (!obj)
+            continue;
+        const char *lvl = kaal_json_str(obj, "level", "");
+        const char *code = kaal_json_str(obj, "code", "");
+        const char *subj = kaal_json_str(obj, "subject", "");
+        const char *det = kaal_json_str(obj, "detail", "");
+        uint64_t ts = (uint64_t)kaal_json_int(obj, "time_unix_ms", 0);
+        if (!strcmp(lvl, "alert")) {
+            push_ring_item(st->alerts, MAX_RING_ALERTS, &st->alert_head, &st->alert_count,
+                           KC_ALERT, ts, code, subj, det, st->srv, true);
+        } else if (!strcmp(lvl, "review")) {
+            push_ring_item(st->alerts, MAX_RING_ALERTS, &st->alert_head, &st->alert_count,
+                           KC_REVIEW, ts, code, subj, det, st->srv, false);
+        } else if (!strcmp(lvl, "unavailable")) {
+            push_ring_item(st->gaps, MAX_RING_GAPS, &st->gap_head, &st->gap_count, KC_GAP, ts,
+                           code, subj, det, st->srv, false);
+        }
+        kaal_json_free(obj);
+    }
+    free(line);
+    off_t end_off = ftello(fp);
+    if (end_off >= 0)
+        st->worker_report_offset = end_off;
+    fclose(fp);
 }
 
 static char *read_report_tail_escaped(const char *path, size_t max_bytes) {
@@ -882,17 +1064,55 @@ static char *build_diagnostic_bundle_json(struct daemon_ipc_state *st, int64_t i
     for (size_t i = 0; ok && i < st->alert_count; ++i) {
         size_t idx = (start + i) % MAX_RING_ALERTS;
         const struct ipc_alert_item *it = &st->alerts[idx];
+        const char *sum = "", *why = "", *act = "";
+        explain_alert_human(it->code, it->level, it->subject, it->detail, &sum, &why, &act);
         char *ec = kc_json_escape(it->code);
         char *es = kc_json_escape(it->subject);
         char *ed = kc_json_escape(it->detail);
+        char *esum = kc_json_escape(sum);
+        char *ewhy = kc_json_escape(why);
+        char *eact = kc_json_escape(act);
         ok = sb_appendf(&buf, &cap, &pos,
                         "%s{\"time_unix_ms\":%llu,\"level\":\"%s\",\"code\":\"%s\","
-                        "\"subject\":\"%s\",\"detail\":\"%s\"}",
+                        "\"subject\":\"%s\",\"detail\":\"%s\",\"summary\":\"%s\","
+                        "\"why\":\"%s\",\"action\":\"%s\"}",
                         i ? "," : "", (unsigned long long)it->time_unix_ms, it->level,
-                        ec ? ec : "", es ? es : "", ed ? ed : "");
+                        ec ? ec : "", es ? es : "", ed ? ed : "", esum ? esum : "",
+                        ewhy ? ewhy : "", eact ? eact : "");
         free(ec);
         free(es);
         free(ed);
+        free(esum);
+        free(ewhy);
+        free(eact);
+    }
+    if (ok)
+        ok = sb_appendf(&buf, &cap, &pos, "],\"coverage_gaps\":[");
+    size_t gstart = st->gap_count < MAX_RING_GAPS ? 0 : st->gap_head;
+    for (size_t i = 0; ok && i < st->gap_count; ++i) {
+        size_t idx = (gstart + i) % MAX_RING_GAPS;
+        const struct ipc_alert_item *it = &st->gaps[idx];
+        const char *sum = "", *why = "", *act = "";
+        explain_alert_human(it->code, it->level, it->subject, it->detail, &sum, &why, &act);
+        char *ec = kc_json_escape(it->code);
+        char *es = kc_json_escape(it->subject);
+        char *ed = kc_json_escape(it->detail);
+        char *esum = kc_json_escape(sum);
+        char *ewhy = kc_json_escape(why);
+        char *eact = kc_json_escape(act);
+        ok = sb_appendf(&buf, &cap, &pos,
+                        "%s{\"time_unix_ms\":%llu,\"level\":\"%s\",\"code\":\"%s\","
+                        "\"subject\":\"%s\",\"detail\":\"%s\",\"summary\":\"%s\","
+                        "\"why\":\"%s\",\"action\":\"%s\"}",
+                        i ? "," : "", (unsigned long long)it->time_unix_ms, it->level,
+                        ec ? ec : "", es ? es : "", ed ? ed : "", esum ? esum : "",
+                        ewhy ? ewhy : "", eact ? eact : "");
+        free(ec);
+        free(es);
+        free(ed);
+        free(esum);
+        free(ewhy);
+        free(eact);
     }
     if (ok) {
         ok = sb_appendf(&buf, &cap, &pos, "],\"report_tail_jsonl\":\"%s\"}%s",
@@ -997,6 +1217,9 @@ static char *ipc_rpc_handler(const char *request_json, void *user_data) {
             st->ctx->cfg.scan_full = !strcmp(mode, "full");
             st->ctx->cfg.scan_apps = !strcmp(mode, "apps");
             snprintf(st->active_scan_mode, sizeof(st->active_scan_mode), "%s", mode);
+            st->worker_report_offset = lseek(st->ctx->report_fd, 0, SEEK_END);
+            if (st->worker_report_offset < 0)
+                st->worker_report_offset = 0;
             st->worker = start_worker(st->ctx, &st->worker_fd);
             if (asprintf(&reply, "{\"id\":%lld,\"ok\":%s,\"mode\":\"%s\"}", (long long)id,
                          st->worker ? "true" : "false", mode) < 0)
@@ -1019,17 +1242,55 @@ static char *ipc_rpc_handler(const char *request_json, void *user_data) {
             for (size_t i = 0; ok && i < st->alert_count; ++i) {
                 size_t idx = (start + i) % MAX_RING_ALERTS;
                 const struct ipc_alert_item *it = &st->alerts[idx];
+                const char *sum = "", *why = "", *act = "";
+                explain_alert_human(it->code, it->level, it->subject, it->detail, &sum, &why, &act);
                 char *ec = kc_json_escape(it->code);
                 char *es = kc_json_escape(it->subject);
                 char *ed = kc_json_escape(it->detail);
+                char *esum = kc_json_escape(sum);
+                char *ewhy = kc_json_escape(why);
+                char *eact = kc_json_escape(act);
                 ok = sb_appendf(&buf, &cap, &pos,
                                 "%s{\"time_unix_ms\":%llu,\"level\":\"%s\",\"code\":\"%s\","
-                                "\"subject\":\"%s\",\"detail\":\"%s\"}",
+                                "\"subject\":\"%s\",\"detail\":\"%s\",\"summary\":\"%s\","
+                                "\"why\":\"%s\",\"action\":\"%s\"}",
                                 i ? "," : "", (unsigned long long)it->time_unix_ms, it->level,
-                                ec ? ec : "", es ? es : "", ed ? ed : "");
+                                ec ? ec : "", es ? es : "", ed ? ed : "", esum ? esum : "",
+                                ewhy ? ewhy : "", eact ? eact : "");
                 free(ec);
                 free(es);
                 free(ed);
+                free(esum);
+                free(ewhy);
+                free(eact);
+            }
+            if (ok)
+                ok = sb_appendf(&buf, &cap, &pos, "],\"coverage_gaps\":[");
+            size_t gstart = st->gap_count < MAX_RING_GAPS ? 0 : st->gap_head;
+            for (size_t i = 0; ok && i < st->gap_count; ++i) {
+                size_t idx = (gstart + i) % MAX_RING_GAPS;
+                const struct ipc_alert_item *it = &st->gaps[idx];
+                const char *sum = "", *why = "", *act = "";
+                explain_alert_human(it->code, it->level, it->subject, it->detail, &sum, &why, &act);
+                char *ec = kc_json_escape(it->code);
+                char *es = kc_json_escape(it->subject);
+                char *ed = kc_json_escape(it->detail);
+                char *esum = kc_json_escape(sum);
+                char *ewhy = kc_json_escape(why);
+                char *eact = kc_json_escape(act);
+                ok = sb_appendf(&buf, &cap, &pos,
+                                "%s{\"time_unix_ms\":%llu,\"level\":\"%s\",\"code\":\"%s\","
+                                "\"subject\":\"%s\",\"detail\":\"%s\",\"summary\":\"%s\","
+                                "\"why\":\"%s\",\"action\":\"%s\"}",
+                                i ? "," : "", (unsigned long long)it->time_unix_ms, it->level,
+                                ec ? ec : "", es ? es : "", ed ? ed : "", esum ? esum : "",
+                                ewhy ? ewhy : "", eact ? eact : "");
+                free(ec);
+                free(es);
+                free(ed);
+                free(esum);
+                free(ewhy);
+                free(eact);
             }
             if (ok)
                 ok = sb_appendf(&buf, &cap, &pos, "]}");
@@ -1041,6 +1302,11 @@ static char *ipc_rpc_handler(const char *request_json, void *user_data) {
     } else if (!strcmp(method, "alerts.clear")) {
         st->alert_head = 0;
         st->alert_count = 0;
+        if (asprintf(&reply, "{\"id\":%lld,\"ok\":true}", (long long)id) < 0)
+            reply = NULL;
+    } else if (!strcmp(method, "coverage.clear")) {
+        st->gap_head = 0;
+        st->gap_count = 0;
         if (asprintf(&reply, "{\"id\":%lld,\"ok\":true}", (long long)id) < 0)
             reply = NULL;
     } else if (!strcmp(method, "alerts.dismiss")) {
@@ -1524,6 +1790,11 @@ int main(int argc, char **argv) {
             kaal_behavior_scan_agentic_harnesses(ipc_state->behavior, c->cfg.home);
     }
     if (c->cfg.signatures && !kc_stop) {
+        if (ipc_state) {
+            ipc_state->worker_report_offset = lseek(c->report_fd, 0, SEEK_END);
+            if (ipc_state->worker_report_offset < 0)
+                ipc_state->worker_report_offset = 0;
+        }
         worker = start_worker(c, &workerfd);
         if (ipc_state) {
             ipc_state->worker = worker;
@@ -1572,6 +1843,7 @@ int main(int argc, char **argv) {
             workerfd = ipc_state->worker_fd;
         }
         if (reap_worker(c, &worker, &workerfd) && ipc_state) {
+            replay_worker_report_findings(ipc_state);
             ipc_state->worker = 0;
             ipc_state->worker_fd = -1;
         }
@@ -1611,6 +1883,11 @@ int main(int argc, char **argv) {
             next_audit = kc_mono_ms() + (uint64_t)c->cfg.interval * 1000;
         }
         if (c->cfg.watch && c->cfg.signatures && !worker && now >= next_refresh) {
+            if (ipc_state) {
+                ipc_state->worker_report_offset = lseek(c->report_fd, 0, SEEK_END);
+                if (ipc_state->worker_report_offset < 0)
+                    ipc_state->worker_report_offset = 0;
+            }
             worker = start_worker(c, &workerfd);
             if (ipc_state) {
                 ipc_state->worker = worker;

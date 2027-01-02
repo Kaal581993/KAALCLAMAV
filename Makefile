@@ -29,7 +29,7 @@ install: all
 	$(CMAKE) --install $(BUILD_DIR)
 
 dist:
-	git archive --format=tar.gz --prefix=KAAL-SHANI-Security-2.2.0/ -o KAAL-SHANI-Security-2.2.0-source.tar.gz HEAD
+	git archive --format=tar.gz --prefix=KAAL-SHANI-Security-2.2.1/ -o KAAL-SHANI-Security-2.2.1-source.tar.gz HEAD
 
 clean:
 	rm -rf $(BUILD_DIR) $(BUILD_DIR)-asan kaal-security-agent kaal KaalClam kaalclamav
