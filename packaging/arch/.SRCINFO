@@ -1,6 +1,6 @@
 pkgbase = kaalclamav
 	pkgdesc = Cross-platform C17 antivirus, eBPF/kernel monitor, SSD TBW meter, and agentic threat suite
-	pkgver = 2.2.2
+	pkgver = 2.3.0
 	pkgrel = 1
 	url = https://github.com/Kaal581993/KAAL_SHANI_Security_Agent
 	arch = x86_64
@@ -21,7 +21,7 @@ pkgbase = kaalclamav
 	depends = qt6-base
 	provides = kaalclam
 	conflicts = kaalclam
-	source = kaalclamav-2.2.2.tar.gz::https://github.com/Kaal581993/KAAL_SHANI_Security_Agent/archive/refs/tags/v2.2.2.tar.gz
-	sha256sums = 49d1f92926d41753b471f8d42736582d9eac275c3fd88f972a21da4c0312761d
+	source = kaalclamav-2.3.0.tar.gz::https://github.com/Kaal581993/KAAL_SHANI_Security_Agent/archive/refs/tags/v2.3.0.tar.gz
+	sha256sums = ec74c92b9cff703436f13dad926d0609e2cca5679d51eec6cb2ba13666f1024c
 
 pkgname = kaalclamav
